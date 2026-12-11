@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import __version__
+from .estimate import estimate_scan
 from .report import ReportOptions, write_report
 from .scanner import ScanOptions, ScanProgress, Scanner, normalize_root
 from .store import Store, default_db_path
@@ -71,6 +72,60 @@ def _ellipsize_middle(text: str, width: int) -> str:
 
 # -- Progression -----------------------------------------------------------------
 
+_BAR_PARTIALS = " ▏▎▍▌▋▊▉█"
+
+
+def render_bar(fraction: float, width: int = 24) -> str:
+    """Barre de progression en caractères Unicode, précise au huitième de case."""
+    fraction = max(0.0, min(1.0, fraction))
+    eighths = int(round(fraction * width * 8))
+    full, part = divmod(eighths, 8)
+    bar = "█" * full
+    if full < width:
+        bar += _BAR_PARTIALS[part] + " " * (width - full - 1)
+    return "▕" + bar + "▏"
+
+
+def render_progress(p: ScanProgress, width: int, iec: bool = False, spinner: str = "") -> str:
+    """Ligne de progression ajustée à ``width`` colonnes.
+
+    Les éléments sont ajoutés par ordre d'importance tant qu'il reste de la place ;
+    le dossier courant occupe ce qui reste, tronqué au milieu.
+    """
+    frac = p.fraction
+    segments: list[str] = []
+    if frac is not None:
+        pct = f"{int(frac * 100):>3d} %"
+        segments.append(f"{render_bar(frac)} {pct}")
+        size = format_size(p.size, iec)
+        if p.expected_size:
+            size += f" / ≈ {format_size(p.expected_size, iec)}"
+        segments.append(size)
+        segments.append(f"{format_int(p.files)} fichiers")
+        eta = p.eta
+        if eta is not None:
+            segments.append(f"reste ≈ {format_duration(eta)}")
+    else:
+        segments.append(f"{format_int(p.files)} fichiers")
+        segments.append(f"{format_int(p.dirs)} dossiers")
+        segments.append(format_size(p.size, iec))
+    if p.errors:
+        segments.append(f"{format_int(p.errors)} erreurs")
+    if p.elapsed > 0:
+        segments.append(f"{format_int(int(p.files / p.elapsed))} fich./s")
+
+    line = spinner + " " if spinner else ""
+    for i, seg in enumerate(segments):
+        piece = seg if i == 0 else " · " + seg
+        if len(line) + len(piece) > width - 1:
+            break
+        line += piece
+    room = width - len(line) - 3
+    if p.current and room > 10:
+        line += "  " + _ellipsize_middle(p.current, room)
+    return line[: width - 1]
+
+
 class ProgressPrinter:
     """Affiche la progression sur une ligne (terminal) ou périodiquement (fichier/pipe)."""
 
@@ -85,26 +140,18 @@ class ProgressPrinter:
     def __call__(self, p: ScanProgress) -> None:
         if self.quiet:
             return
-        rate = p.files / p.elapsed if p.elapsed > 0 else 0
-        stats = (f"{format_int(p.files)} fichiers · {format_int(p.dirs)} dossiers · "
-                 f"{format_size(p.size, self.iec)} · {format_int(int(rate))} fich./s")
-        if p.errors:
-            stats += f" · {format_int(p.errors)} erreurs"
         if self.tty:
             self._tick += 1
             spin = "✓" if p.done else _SPINNER[self._tick % len(_SPINNER)]
             width = shutil.get_terminal_size((100, 20)).columns
-            line = f"{spin} {stats}"
-            room = width - len(line) - 4
-            if p.current and room > 10:
-                line += "  " + _ellipsize_middle(p.current, room)
-            self.stream.write("\r\x1b[2K" + line[: width - 1])
+            self.stream.write("\r\x1b[2K" + render_progress(p, width, self.iec, spin))
             if p.done:
                 self.stream.write("\n")
             self.stream.flush()
         elif p.done or time.monotonic() - self._last_line > 5:
             self._last_line = time.monotonic()
-            self.stream.write(f"[{format_duration(p.elapsed)}] {stats}\n")
+            line = render_progress(p, 200, self.iec)
+            self.stream.write(f"[{format_duration(p.elapsed)}] {line}\n")
             self.stream.flush()
 
 
@@ -151,7 +198,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     store = _open_store(args)
     printer = ProgressPrinter(iec=args.iec, quiet=args.quiet)
     cancel = threading.Event()
-    scanner = Scanner(store, options, progress=printer, cancel_event=cancel)
+    estimate = None if args.no_estimate else estimate_scan(store, options.root)
+    scanner = Scanner(store, options, progress=printer, cancel_event=cancel, estimate=estimate)
 
     # Premier Ctrl+C : arrêt propre (résultats partiels enregistrés).
     # Second Ctrl+C : arrêt immédiat.
@@ -165,9 +213,22 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
     previous = signal.signal(signal.SIGINT, on_sigint)
     if not args.quiet:
-        excl = ", ".join(sorted(scanner.excludes)) or "aucune"
-        print(f"Scan de {options.root}  (exclusions : {excl})", file=sys.stderr)
+        print(f"Scan de {options.root}", file=sys.stderr)
+        by_reason: dict[str, list[str]] = {}
+        for path, reason in sorted(scanner.excludes.items()):
+            by_reason.setdefault(reason, []).append(path)
+        for reason, paths in by_reason.items():
+            shown = ", ".join(paths[:6]) + (f", … (+{len(paths) - 6})" if len(paths) > 6 else "")
+            print(f"  Exclus ({reason}) : {shown}", file=sys.stderr)
         print(f"Base : {store.path}", file=sys.stderr)
+        if estimate is None:
+            print("Estimation : aucune (premier scan de ce dossier) — progression sans pourcentage.",
+                  file=sys.stderr)
+        else:
+            what = f"≈ {format_size(estimate.size, args.iec)}"
+            if estimate.files:
+                what += f", {format_int(estimate.files)} fichiers"
+            print(f"Estimation : {what} ({estimate.label})", file=sys.stderr)
     try:
         result = scanner.run()
     except KeyboardInterrupt:
@@ -186,7 +247,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if result.hardlinks_skipped:
         print(f"  {format_int(result.hardlinks_skipped)} liens physiques déjà comptés ignorés")
     if result.excluded_hit:
-        print(f"  Exclus : {', '.join(result.excluded_hit)}")
+        print("  Non parcourus :")
+        for path, reason in result.excluded_hit:
+            print(f"    {path}  — {reason}")
     _print_errors(store, result.scan_id, result.errors, limit=args.show_errors)
 
     if not args.no_report:
@@ -339,6 +402,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keep-files", type=int, default=1000,
                    help="nombre de plus gros fichiers mémorisés (défaut : 1000)")
     p.add_argument("--no-report", action="store_true", help="ne pas générer le rapport HTML")
+    p.add_argument("--no-estimate", action="store_true",
+                   help="ne pas estimer le volume à scanner (pas de pourcentage)")
     p.add_argument("--show-errors", type=int, default=20, metavar="N",
                    help="nombre d'erreurs affichées en fin de scan (défaut : 20)")
     p.add_argument("-q", "--quiet", action="store_true", help="pas d'affichage de progression")

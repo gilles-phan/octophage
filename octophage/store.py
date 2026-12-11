@@ -308,16 +308,35 @@ class Store:
 
     def root_dir(self, scan_id: int) -> Optional[DirRow]:
         r = self.conn.execute(
-            f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND parent_id IS NULL", (scan_id,)
+            # La racine est toujours le premier dossier numéroté (pré-ordre).
+            f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND id=0", (scan_id,)
         ).fetchone()
         return DirRow(*r) if r else None
 
     def children(self, scan_id: int, dir_id: int) -> list[DirRow]:
         rows = self.conn.execute(
-            f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND parent_id=? ORDER BY size DESC",
+            # INDEXED BY : sans statistiques, SQLite préfère la clé primaire (filtre sur
+            # scan_id seul) et parcourt tout le scan à chaque appel — 17 ms au lieu de
+            # quelques microsecondes sur 500 000 dossiers.
+            f"SELECT {_DIR_COLUMNS} FROM dirs INDEXED BY idx_dirs_parent "
+            "WHERE scan_id=? AND parent_id=? ORDER BY size DESC",
             (scan_id, dir_id),
         ).fetchall()
         return [DirRow(*r) for r in rows]
+
+    def find_dir(self, scan_id: int, parts: Sequence[str]) -> Optional[DirRow]:
+        """Retrouve un dossier par son chemin relatif à la racine du scan."""
+        row = self.root_dir(scan_id)
+        for name in parts:
+            if row is None:
+                return None
+            r = self.conn.execute(
+                f"SELECT {_DIR_COLUMNS} FROM dirs INDEXED BY idx_dirs_parent "
+                "WHERE scan_id=? AND parent_id=? AND name=?",
+                (scan_id, row.id, name),
+            ).fetchone()
+            row = DirRow(*r) if r else None
+        return row
 
     def dir_path(self, scan_id: int, dir_id: int) -> str:
         """Reconstruit le chemin complet d'un dossier en remontant ses parents."""

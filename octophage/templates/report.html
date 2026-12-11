@@ -537,7 +537,8 @@ details summary { cursor: pointer; }
     document.getElementById("errors-table").innerHTML = h + "</tbody>";
     const ex = S.excluded || [];
     document.getElementById("excluded").innerHTML = ex.length
-      ? "Exclus du scan : " + ex.map(p => `<code>${esc(p)}</code>`).join(", ")
+      ? "Non parcourus : " + ex.map(e => Array.isArray(e)
+          ? `<code>${esc(e[0])}</code> (${esc(e[1])})` : `<code>${esc(e)}</code>`).join(", ")
       : "Aucun chemin exclu.";
   }
 
