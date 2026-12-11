@@ -40,10 +40,18 @@ python3 -m octophage --help
 
 ## Application
 
+La fenêtre native demande pywebview. Avec le Python de Homebrew (ou de macOS), `pip`
+refuse d'installer hors d'un environnement virtuel (« externally-managed-environment ») :
+on en crée un dans le dépôt, une fois pour toutes.
+
 ```bash
-pip install ".[app]"      # installe aussi pywebview (fenêtre native)
-octophage app             # ou : octophage-app, ou python3 -m octophage app
+python3 -m venv .venv
+.venv/bin/python -m pip install pywebview
+.venv/bin/python -m octophage app
 ```
+
+Ensuite, seule la dernière ligne sert à relancer l'app. Sans pywebview,
+`python3 -m octophage app` fonctionne aussi, dans le navigateur.
 
 - **Accueil** : disque entier, dossier personnel, disques externes de `/Volumes` ou
   n'importe quel dossier (sélecteur natif). Si le dossier a déjà été analysé, on peut
