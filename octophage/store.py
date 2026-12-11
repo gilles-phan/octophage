@@ -338,6 +338,29 @@ class Store:
             row = DirRow(*r) if r else None
         return row
 
+    def ancestors(self, scan_id: int, dir_id: int) -> list[DirRow]:
+        """Ancêtres d'un dossier, de la racine du scan à son parent."""
+        chain: list[DirRow] = []
+        row = self.get_dir(scan_id, dir_id)
+        while row is not None and row.parent_id is not None:
+            row = self.get_dir(scan_id, row.parent_id)
+            if row is not None:
+                chain.append(row)
+        return list(reversed(chain))
+
+    def path_in_scan(self, scan_id: int, root: str, path: str) -> bool:
+        """Le chemin est-il connu de ce scan (gros fichier mémorisé ou dossier parcouru) ?"""
+        if path == root:
+            return True
+        if self.conn.execute("SELECT 1 FROM files WHERE scan_id=? AND path=? LIMIT 1",
+                             (scan_id, path)).fetchone():
+            return True
+        prefix = root if root.endswith(("/", "\\")) else root + os.sep
+        if not path.startswith(prefix):
+            return False
+        parts = [p for p in path[len(prefix):].replace("\\", "/").split("/") if p]
+        return bool(parts) and self.find_dir(scan_id, parts) is not None
+
     def dir_path(self, scan_id: int, dir_id: int) -> str:
         """Reconstruit le chemin complet d'un dossier en remontant ses parents."""
         scan = self.get_scan(scan_id)

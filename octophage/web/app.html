@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="octophage-token" content="__TOKEN__">
+<meta name="octophage-version" content="__VERSION__">
+<title>OctoPhage</title>
+<link rel="icon" type="image/png" href="/static/img/favicon.png">
+<link rel="stylesheet" href="/static/theme.css">
+<link rel="stylesheet" href="/static/report.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="/static/img/logo.png" alt="" width="40" height="40">
+      <div>
+        <div class="brand-name">OctoPhage</div>
+        <div class="brand-tag">Analyse d'espace disque</div>
+      </div>
+    </div>
+    <button type="button" class="btn primary wide" id="new-scan">Nouvelle analyse</button>
+    <div class="side-title">Historique</div>
+    <nav class="history" id="history" aria-label="Analyses enregistrées"></nav>
+    <div class="side-foot" id="side-foot"></div>
+  </aside>
+
+  <main class="main">
+    <!-- Accueil : choix de la cible -->
+    <section class="view" id="view-home" hidden>
+      <div class="home">
+        <img class="home-logo" src="/static/img/logo.png" alt="" width="112" height="112">
+        <h1>Que voulez-vous analyser ?</h1>
+        <p class="muted">OctoPhage mesure la place réellement occupée sur le disque, dossier par dossier
+          et type de fichier par type de fichier.</p>
+        <div class="targets" id="targets"></div>
+        <div class="target-path">
+          <input type="text" id="root-input" spellcheck="false" aria-label="Dossier à analyser">
+          <label class="check" id="volumes-opt"><input type="checkbox" id="include-volumes">
+            Inclure les disques externes (/Volumes)</label>
+        </div>
+        <div class="last-scan" id="last-scan" hidden></div>
+        <button type="button" class="btn primary big" id="start-scan">Lancer l'analyse</button>
+        <p class="note" id="fda-note" hidden>Pour tout analyser, accordez l'<b>Accès complet au disque</b> à OctoPhage
+          (ou au Terminal si vous lancez l'app depuis celui-ci) : Réglages Système › Confidentialité et sécurité.</p>
+      </div>
+    </section>
+
+    <!-- Scan en cours -->
+    <section class="view" id="view-scan" hidden>
+      <div class="scan-card">
+        <img class="scan-logo" src="/static/img/logo.png" alt="" width="96" height="96">
+        <h1 id="scan-title">Analyse en cours…</h1>
+        <div class="muted mono" id="scan-root"></div>
+        <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="progress-text" id="progress-text"></div>
+        <div class="scan-stats" id="scan-stats"></div>
+        <div class="scan-current mono" id="scan-current"></div>
+        <div class="scan-estimate note" id="scan-estimate"></div>
+        <button type="button" class="btn" id="cancel-scan">Arrêter (garder les résultats partiels)</button>
+      </div>
+    </section>
+
+    <!-- Résultats -->
+    <section class="view" id="view-results" hidden>
+      <div class="results-bar">
+        <div class="results-title">
+          <h1 id="results-title"></h1>
+        </div>
+        <div class="results-actions">
+          <button type="button" class="btn" id="rescan">Relancer l'analyse</button>
+          <button type="button" class="btn" id="export">Exporter en HTML</button>
+        </div>
+      </div>
+      <div id="report"></div>
+    </section>
+  </main>
+</div>
+
+<!-- Boîte de dialogue (confirmation, saisie) -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title"></h2>
+    <p id="modal-text"></p>
+    <input type="text" id="modal-input" spellcheck="false" hidden>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="modal-cancel">Annuler</button>
+      <button type="button" class="btn primary" id="modal-ok">OK</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/vendor/echarts.min.js"></script>
+<script src="/static/report.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

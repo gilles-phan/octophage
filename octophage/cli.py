@@ -179,7 +179,7 @@ def _generate_report(store: Store, scan_id: int, args: argparse.Namespace) -> Pa
         echarts_js = Path(args.echarts_js).expanduser().read_text(encoding="utf-8")
     out = Path(args.output).expanduser() if args.output else _default_report_path(scan_id)
     t0 = time.monotonic()
-    write_report(store, scan_id, out, _report_options(args), echarts_js)
+    write_report(store, scan_id, out, _report_options(args), echarts_js, offline=args.offline)
     print(f"Rapport HTML : {out.resolve()}  ({format_duration(time.monotonic() - t0)})")
     if args.open:
         webbrowser.open(out.resolve().as_uri())
@@ -372,8 +372,10 @@ def _add_report_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--top-files", type=int, default=50, help="nombre de gros fichiers listés (défaut : 50)")
     g.add_argument("--by-family", action="store_true",
                    help="afficher d'abord la répartition par famille (vidéo, photo, RAW…)")
+    g.add_argument("--offline", action="store_true",
+                   help="embarquer ECharts dans le HTML (rapport lisible hors ligne, +1 Mo)")
     g.add_argument("--echarts-js", metavar="FICHIER",
-                   help="embarquer cette copie d'echarts.min.js (rapport utilisable hors ligne)")
+                   help="embarquer cette copie d'echarts.min.js plutôt que celle d'octophage")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -429,6 +431,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--vacuum", action="store_true", help="compacter la base ensuite")
     p.set_defaults(func=cmd_delete)
 
+    # « app » : les options sont celles de gui.main (octophage app --help).
+    sub.add_parser("app", add_help=False, help="ouvrir l'application (fenêtre native ou navigateur)")
+
     p = sub.add_parser("prune", parents=[common], help="ne garder que les derniers scans de chaque racine")
     p.add_argument("--keep", type=int, default=1, help="scans conservés par racine (défaut : 1)")
     p.add_argument("--stale", action="store_true",
@@ -438,6 +443,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["app"]:
+        from . import gui  # import tardif : la CLI n'en a pas besoin
+        return gui.main(argv[1:])
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
