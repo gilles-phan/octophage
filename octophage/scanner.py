@@ -22,10 +22,14 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from .categories import normalize_ext
+from .mounts import Mount, mount_excludes, read_mounts
 from .store import Store
+
+if TYPE_CHECKING:  # évite l'import circulaire (estimate importe scanner)
+    from .estimate import Estimate
 
 # Attribut Windows des points de réanalyse (jonctions, liens symboliques NTFS…).
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -68,6 +72,37 @@ class ScanProgress:
     current: str
     elapsed: float
     done: bool = False
+    cancelled: bool = False
+    expected_size: Optional[int] = None    # estimation (voir estimate.py), si disponible
+    expected_files: Optional[int] = None
+
+    @property
+    def fraction(self) -> Optional[float]:
+        """Avancement entre 0 et 1, ou None sans estimation.
+
+        Moyenne des avancements en octets et en fichiers quand les deux sont
+        connus : les octets seuls avancent par à-coups (gros fichiers), les
+        fichiers seuls aussi (dossiers de milliers de petits fichiers).
+        """
+        if self.done and not self.cancelled:
+            return 1.0
+        parts = []
+        if self.expected_size:
+            parts.append(self.size / self.expected_size)
+        if self.expected_files:
+            parts.append(self.files / self.expected_files)
+        if not parts:
+            return None
+        # Plafond à 99 % : l'estimation peut être un peu sous-évaluée.
+        return min(0.99, sum(parts) / len(parts))
+
+    @property
+    def eta(self) -> Optional[float]:
+        """Temps restant estimé en secondes (None tant que ce n'est pas fiable)."""
+        f = self.fraction
+        if f is None or self.done or f < 0.03 or self.elapsed < 3:
+            return None
+        return self.elapsed * (1 - f) / f
 
 
 @dataclass
@@ -81,7 +116,7 @@ class ScanResult:
     errors: int
     hardlinks_skipped: int
     elapsed: float
-    excluded_hit: list[str]
+    excluded_hit: list[list[str]]   # [chemin, raison]
 
 
 def normalize_root(path: str) -> str:
@@ -168,18 +203,29 @@ class Scanner:
     def __init__(self, store: Store, options: ScanOptions,
                  progress: Optional[ProgressCallback] = None,
                  cancel_event: Optional[threading.Event] = None,
-                 progress_interval: float = 0.15):
+                 progress_interval: float = 0.15,
+                 estimate: Optional["Estimate"] = None,
+                 mount_points: Optional[list[Mount]] = None):
         self.store = store
+        self.estimate = estimate
         self.options = options
         self.progress_cb = progress
         self.cancel_event = cancel_event or threading.Event()
         self.progress_interval = progress_interval
 
         self.root = normalize_root(options.root)
-        excl = default_excludes(self.root, options.include_volumes) if options.default_excludes else []
-        excl += [normalize_root(e) for e in options.extra_excludes]
-        self.excludes: set[str] = set(excl)
-        self.excluded_hit: list[str] = []
+        # Chemins à ne pas parcourir -> raison affichée (consultation en O(1) par entrée).
+        self.excludes: dict[str, str] = {}
+        for e in options.extra_excludes:
+            self.excludes[normalize_root(e)] = "exclusion demandée"
+        if options.default_excludes:
+            for e in default_excludes(self.root, options.include_volumes):
+                self.excludes.setdefault(e, "exclusion système")
+            mounts = mount_points if mount_points is not None else read_mounts()
+            self.excludes.update(mount_excludes(
+                self.root, mounts, options.include_volumes, already_excluded=set(self.excludes)))
+        # Exclusions rencontrées pendant le scan : [chemin, raison].
+        self.excluded_hit: list[list[str]] = []
 
         # Compteurs globaux
         self.n_files = 0
@@ -288,8 +334,9 @@ class Scanner:
                     frame.error = 1
                     break
                 try:
-                    if entry.path in excludes:
-                        self.excluded_hit.append(entry.path)
+                    reason = excludes.get(entry.path)
+                    if reason is not None:
+                        self.excluded_hit.append([entry.path, reason])
                         continue
                     if entry.is_dir(follow_symlinks=False):
                         if self._should_descend(entry):
@@ -313,7 +360,7 @@ class Scanner:
         if _IS_WINDOWS and getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT:
             return False  # jonction ou lien NTFS : équivalent d'un symlink
         if self._root_dev is not None and st.st_dev != self._root_dev:
-            self.excluded_hit.append(entry.path + "  (autre système de fichiers)")
+            self.excluded_hit.append([entry.path, "autre système de fichiers (-x)"])
             return False
         return True
 
@@ -423,6 +470,9 @@ class Scanner:
         self.progress_cb(ScanProgress(
             files=self.n_files, dirs=self.n_dirs, size=self.total_size,
             errors=self.n_errors, current=current, elapsed=now - self._t0, done=done,
+            cancelled=self.cancel_event.is_set(),
+            expected_size=self.estimate.size if self.estimate else None,
+            expected_files=self.estimate.files if self.estimate else None,
         ))
 
 
