@@ -1,0 +1,62 @@
+/* Composant « rapport » (report.js), monté dans un élément .octo-report. */
+.octo-report h1 { font-size: 20px; margin: 0 0 2px; font-weight: 600; }
+.octo-report h1 code { font-weight: 600; font-size: inherit; }
+.octo-report h2 { font-size: 15px; margin: 0; font-weight: 600; }
+.octo-report .head { padding: 20px 28px 8px; }
+.octo-report .grid { padding: 8px 28px 40px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.octo-report .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+.octo-report .full { grid-column: 1 / -1; }
+.octo-report .tiles { display: flex; flex-wrap: wrap; gap: 28px; margin-top: 14px; }
+.octo-report .tile .v { font-size: 22px; font-weight: 600; }
+.octo-report .tile .l { color: var(--ink-2); font-size: 12px; }
+.octo-report .banner { margin: 12px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); }
+.octo-report .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.octo-report .controls { display: flex; gap: 12px; align-items: center; color: var(--ink-2); font-size: 13px; }
+.octo-report select { background: var(--surface); border: 1px solid var(--ring); border-radius: 6px; padding: 2px 6px; }
+.octo-report .seg { display: inline-flex; border: 1px solid var(--ring); border-radius: 7px; overflow: hidden; }
+.octo-report .seg button { border: 0; background: transparent; padding: 3px 10px; cursor: pointer; font-size: 13px; }
+.octo-report .seg button[aria-pressed="true"] { background: var(--surface-alt); font-weight: 600; }
+.octo-report .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 13px; min-width: 0; }
+.octo-report .crumbs button { border: 0; background: transparent; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: var(--accent); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.octo-report .crumbs button:hover { background: var(--surface-alt); }
+.octo-report .crumbs button[aria-current="page"] { color: var(--ink); font-weight: 600; cursor: default; }
+.octo-report .crumbs .sep { color: var(--ink-2); }
+.octo-report .chart-wrap { position: relative; }
+.octo-report .sunburst { height: 640px; }
+.octo-report .center {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  border-radius: 50%; border: 0; background: var(--surface-alt); color: var(--ink);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 8px; cursor: pointer; overflow: hidden;
+}
+.octo-report .center:disabled { cursor: default; }
+.octo-report .center .name { font-weight: 600; font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.octo-report .center .size { font-size: 17px; font-weight: 600; }
+.octo-report .center .up { font-size: 11px; color: var(--ink-2); }
+.octo-report .loading { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--ink-2); background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.octo-report .loading.on { display: flex; }
+.octo-report .hint { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+.octo-report .pie { height: 300px; }
+.octo-report .sel-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.octo-report .sel-path { word-break: break-all; color: var(--ink-2); margin: 2px 0 10px; }
+.octo-report .sel-stats { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 8px; }
+.octo-report .sel-stats .v { font-weight: 600; }
+.octo-report table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.octo-report th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; border-bottom: 1px solid var(--hairline); padding: 6px 8px; position: sticky; top: 0; background: var(--surface); }
+.octo-report td { border-bottom: 1px solid var(--hairline); padding: 5px 8px; vertical-align: top; }
+.octo-report td.num, .octo-report th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.octo-report td.act { white-space: nowrap; text-align: right; }
+.octo-report tr.gone td { opacity: .45; }
+.octo-report tr.gone .fname { text-decoration: line-through; }
+.octo-report .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.octo-report .bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent); opacity: .55; vertical-align: middle; margin-right: 6px; }
+.octo-report .scroll { max-height: 420px; overflow: auto; }
+.octo-report .fname { font-weight: 500; word-break: break-all; }
+.octo-report .fdir { color: var(--ink-2); font-size: 12px; word-break: break-all; }
+.octo-report details summary { cursor: pointer; }
+.octo-report .note { font-size: 12px; color: var(--ink-2); margin-top: 8px; }
+.octo-report .fatal { display: none; }
+@media (max-width: 1100px) {
+  .octo-report .grid { grid-template-columns: 1fr; }
+  .octo-report .sunburst { height: 520px; }
+}

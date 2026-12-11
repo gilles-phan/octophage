@@ -18,11 +18,18 @@ classifiers = [
     "Topic :: System :: Filesystems",
 ]
 
+[project.optional-dependencies]
+# Fenêtre native pour « octophage app » (sinon : navigateur par défaut).
+app = ["pywebview>=5"]
+
 [project.scripts]
 octophage = "octophage.cli:main"
+
+[project.gui-scripts]
+octophage-app = "octophage.gui:main"
 
 [tool.setuptools]
 packages = ["octophage"]
 
 [tool.setuptools.package-data]
-octophage = ["templates/*.html"]
+octophage = ["templates/*.html", "web/*.html", "web/*.css", "web/*.js", "web/img/*.png", "web/vendor/*"]

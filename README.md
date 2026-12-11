@@ -1,9 +1,12 @@
-# Octophage
+<p align="center"><img src="octophage/web/img/logo.png" alt="" width="120"></p>
+
+# OctoPhage
 
 Analyse de l'occupation d'un disque : scan rapide en Python (bibliothèque standard
-uniquement), résultats mémorisés dans SQLite, rapport HTML interactif (ECharts).
+uniquement), résultats mémorisés dans SQLite, rapport interactif (ECharts) dans une
+application de bureau ou une page HTML autonome.
 
-![Rapport HTML : sunburst des dossiers, répartition par famille du dossier sélectionné](docs/capture.png)
+![Application : historique des analyses, sunburst des dossiers, répartition par type du dossier sélectionné](docs/app.png)
 
 - **Taille réelle sur disque** (`st_blocks × 512`) : fichiers creux, compression APFS et
   fichiers iCloud non téléchargés sont comptés pour ce qu'ils occupent vraiment ;
@@ -35,7 +38,52 @@ Sans installation, depuis le dépôt :
 python3 -m octophage --help
 ```
 
-## Utilisation
+## Application
+
+```bash
+pip install ".[app]"      # installe aussi pywebview (fenêtre native)
+octophage app             # ou : octophage-app, ou python3 -m octophage app
+```
+
+- **Accueil** : disque entier, dossier personnel, disques externes de `/Volumes` ou
+  n'importe quel dossier (sélecteur natif). Si le dossier a déjà été analysé, on peut
+  rouvrir le résultat au lieu de rescanner.
+- **Analyse** : barre de progression (estimation d'après le scan précédent ou l'espace
+  utilisé du volume), temps restant, dossier en cours ; « Arrêter » garde les résultats
+  partiels.
+- **Résultats** : le même rapport que la page HTML, mais chaque dossier est recalculé
+  à la demande — on peut descendre aussi profond que l'on veut. Boutons
+  « Afficher dans le Finder » et « Corbeille… » (après confirmation, récupérable depuis
+  la Corbeille) sur les dossiers et les plus gros fichiers ; export HTML autonome dans
+  Téléchargements.
+- **Historique** des analyses dans la barre latérale (suppression possible : la base
+  seulement, jamais les fichiers).
+
+Sans pywebview, `octophage app` ouvre l'interface dans le navigateur par défaut
+(`--browser` pour le forcer). Le serveur n'écoute que sur `127.0.0.1`, avec un jeton
+aléatoire par lancement ; la corbeille n'accepte que des chemins présents dans un
+scan enregistré, jamais la racine du scan, `/` ni le dossier personnel.
+
+### Construire OctoPhage.app
+
+```bash
+./packaging/macos/build_app.sh
+```
+
+Le script crée un environnement virtuel dans `build/`, y installe pywebview et
+PyInstaller, et produit `dist/OctoPhage.app` (icône incluse, non signée : au premier
+lancement, clic droit › Ouvrir). Glissez-la dans Applications puis accordez-lui
+l'**Accès complet au disque** (Réglages Système › Confidentialité et sécurité) pour
+analyser tout le disque.
+
+Les icônes (`packaging/macos/OctoPhage.icns`, `packaging/windows/OctoPhage.ico`,
+`octophage/web/img/`) sont générées à partir de la planche de marque
+`assets/brand/octophage-brand-sheet.jpg` par `scripts/make_icons.py` (Pillow et numpy,
+uniquement pour le développement).
+
+## Ligne de commande
+
+![Rapport HTML autonome](docs/capture.png)
 
 Scanner tout le disque et ouvrir le rapport :
 
@@ -147,7 +195,12 @@ octophage/
   report.py      sélection des dossiers significatifs + agrégats, génération HTML
   categories.py  normalisation des extensions et familles
   cli.py         ligne de commande
+  server.py      serveur local de l'application (API JSON, scan en arrière-plan, Finder, corbeille)
+  gui.py         lanceur : fenêtre pywebview ou navigateur
   templates/report.html   page autonome (ECharts via CDN ou embarqué)
+  web/           interface : report.js (composant rapport partagé avec la page autonome),
+                 app.html/app.js/app.css, thème, logo, ECharts embarqué (vendor/)
+packaging/       script de construction de l'app macOS, icônes
 ```
 
 **Numérotation en pré-ordre.** Chaque dossier reçoit un identifiant attribué à
@@ -172,22 +225,13 @@ python3 -m unittest discover -s tests
 
 ## Feuille de route
 
-**V2 — application de bureau (macOS puis Windows).** Le cœur est déjà découpé pour
-cela :
+**Windows.** L'application (pywebview utilise WebView2) et l'icône `.ico` sont prêtes ;
+il reste côté scan à remplacer `st_blocks` (absent) par `GetCompressedFileSizeW`,
+dédupliquer les liens physiques via l'index de fichier NTFS, définir les exclusions
+système (`C:\$Recycle.Bin`, `pagefile.sys`, `hiberfil.sys`…) et brancher la corbeille
+(`SHFileOperationW`). Les jonctions NTFS sont déjà ignorées comme des liens symboliques.
 
-- `Scanner` s'exécute dans un thread, publie sa progression par callback et
-  s'annule via un `threading.Event` ;
-- `Store` permet d'interroger n'importe quel dossier à la demande (`children`,
-  `ext_breakdown`, `top_files` par intervalle) : l'IHM pourra charger l'arborescence
-  paresseusement au lieu d'un instantané plafonné ;
-- la page HTML/ECharts est réutilisable telle quelle dans une fenêtre native.
-
-Piste recommandée : **pywebview** (WebKit sur macOS, WebView2 sur Windows) avec un
-petit pont Python ↔ JavaScript, empaqueté en `.app` puis `.exe` avec PyInstaller ou
-Briefcase. Côté Windows, il restera à : remplacer `st_blocks` (absent) par
-`GetCompressedFileSizeW`, dédupliquer les liens physiques via l'index de fichier NTFS,
-et définir les exclusions système (`C:\$Recycle.Bin`, `pagefile.sys`, `hiberfil.sys`…).
-Les jonctions NTFS sont déjà ignorées comme des liens symboliques.
+**Signature et notarisation** de l'app macOS (compte développeur Apple requis).
 
 **Plus tard.** Persister les répartitions (camemberts) calculées pour ne pas les
 recalculer, comparer deux scans d'une même racine (ce qui a grossi), recherche de

@@ -1,0 +1,58 @@
+/* Thème commun (rapport autonome et application) : rôles en variables CSS,
+   valeurs claires puis sombres. */
+:root {
+  color-scheme: light;
+  --page: #f6f6f4;
+  --surface: #ffffff;
+  --surface-alt: #f0f0ee;
+  --ink: #191919;
+  --ink-2: #666666;
+  --hairline: #e4e4e1;
+  --ring: rgba(11,11,11,0.10);
+  --accent: #257de0;
+  --accent-ink: #ffffff;
+  --danger: #c62f30;
+  --warn-bg: #fff4d6;
+  --warn-ink: #6b4a00;
+  --neutral: #b3b3b0;      /* dossiers au-delà des 8 couleurs */
+  --synthetic: #d9d9d6;    /* feuilles « fichiers » / « petits dossiers » */
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --surface-alt: #232323;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --hairline: #303030;
+    --ring: rgba(255,255,255,0.10);
+    --accent: #338ced;
+    --danger: #eb6263;
+    --warn-bg: #3a2e0c;
+    --warn-ink: #f5d58a;
+    --neutral: #5c5c5c;
+    --synthetic: #3d3d3d;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); }
+code, .mono { font-family: var(--mono); font-size: 12.5px; }
+.muted { color: var(--ink-2); }
+button, select, input { font: inherit; color: inherit; }
+.btn {
+  border: 1px solid var(--ring); background: var(--surface); border-radius: 7px;
+  padding: 5px 12px; cursor: pointer; font-size: 13px; white-space: nowrap;
+}
+.btn:hover { background: var(--surface-alt); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.danger { color: var(--danger); }
+.btn.small { padding: 2px 8px; font-size: 12px; }
