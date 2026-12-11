@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "octophage"
+version = "0.1.0"
+description = "Analyse de l'occupation disque (macOS d'abord, Windows ensuite) avec rapport HTML interactif"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Filesystems",
+]
+
+[project.scripts]
+octophage = "octophage.cli:main"
+
+[tool.setuptools]
+packages = ["octophage"]
+
+[tool.setuptools.package-data]
+octophage = ["templates/*.html"]

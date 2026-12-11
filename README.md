@@ -1,0 +1,170 @@
+# Octophage
+
+Analyse de l'occupation d'un disque : scan rapide en Python (bibliothèque standard
+uniquement), résultats mémorisés dans SQLite, rapport HTML interactif (ECharts).
+
+![Rapport HTML : sunburst des dossiers, répartition par famille du dossier sélectionné](docs/capture.png)
+
+- **Taille réelle sur disque** (`st_blocks × 512`) : fichiers creux, compression APFS et
+  fichiers iCloud non téléchargés sont comptés pour ce qu'ils occupent vraiment ;
+  la taille « apparente » (`st_size`) est aussi conservée.
+- **Pas de double comptage** : liens symboliques jamais suivis, liens physiques
+  (hardlinks) comptés une seule fois, `/System/Volumes/Data` exclu quand on part de `/`
+  sur macOS (voir plus bas).
+- **Erreurs non bloquantes** : les chemins illisibles sont ignorés, listés en fin de
+  scan, stockés en base et affichés dans le rapport.
+- **Agrégation par dossier** : taille cumulée et répartition par extension (en
+  minuscules, « sans extension » à part), avec regroupement par famille (vidéo, photo,
+  RAW, audio, code, documents, archives, images disque…).
+- **Rapport HTML autonome** : sunburst des dossiers (clic pour descendre, clic au centre
+  pour remonter, fil d'Ariane), camembert + tableau des extensions du dossier
+  sélectionné, top 50 des plus gros fichiers (global ou du dossier sélectionné),
+  unités Go/Mo (décimales comme le Finder) ou Gio/Mio, thème clair/sombre.
+
+## Installation
+
+Python 3.9 ou plus récent, aucune dépendance.
+
+```bash
+pip install .
+```
+
+Sans installation, depuis le dépôt :
+
+```bash
+python3 -m octophage --help
+```
+
+## Utilisation
+
+Scanner tout le disque et ouvrir le rapport :
+
+```bash
+octophage scan --open
+```
+
+Scanner un dossier précis :
+
+```bash
+octophage scan ~/Movies -o ~/Desktop/films.html
+```
+
+Régénérer le rapport du dernier scan **sans rescanner** (autres réglages d'affichage) :
+
+```bash
+octophage report --by-family --depth 5 --open
+```
+
+Lister les scans enregistrés, voir toutes les erreurs d'un scan, faire le ménage :
+
+```bash
+octophage list
+```
+
+```bash
+octophage errors 3
+```
+
+```bash
+octophage prune --keep 2
+```
+
+Pendant le scan, la progression s'affiche sur une ligne (fichiers, dossiers, volume,
+débit, dossier courant). **Ctrl+C** arrête proprement : les résultats partiels sont
+enregistrés (statut « interrupted ») et le rapport est quand même généré ; un second
+Ctrl+C abandonne immédiatement.
+
+### Options principales
+
+| Commande | Option | Effet |
+|---|---|---|
+| `scan` | `--include-volumes` | parcourt aussi `/Volumes` (disques externes, réseau) |
+| `scan` | `--exclude CHEMIN` | exclut un chemin (répétable) |
+| `scan` | `--no-default-excludes` | désactive les exclusions système |
+| `scan` | `-x`, `--one-file-system` | reste sur le système de fichiers de départ (déconseillé sur `/` avec macOS) |
+| `scan` | `--keep-files N` | nombre de gros fichiers mémorisés (défaut 1000) |
+| `scan` | `--no-report` | scan seul, rapport plus tard avec `report` |
+| `scan`, `report` | `--by-family` | camembert par famille plutôt que par extension au départ |
+| `scan`, `report` | `--max-nodes`, `--min-percent` | finesse du sunburst (défaut : 3000 dossiers, ≥ 0,01 % du total) |
+| `scan`, `report` | `--echarts-js FICHIER` | embarque ECharts dans le HTML (rapport lisible hors ligne) |
+| toutes | `--db FICHIER` | base SQLite à utiliser |
+| toutes | `--iec` | unités binaires (Gio) |
+
+Base par défaut : `~/Library/Application Support/Octophage/octophage.db` (macOS),
+`%LOCALAPPDATA%\Octophage\octophage.db` (Windows), `~/.local/share/octophage/` (Linux).
+
+## macOS : ce qu'il faut savoir
+
+- **APFS et firmlinks.** Depuis Catalina, `/` (volume système, lecture seule) et
+  `/System/Volumes/Data` (vos données) sont fusionnés : `/Users`, `/Applications`,
+  `/private`… sont physiquement dans le volume Data. En partant de `/`, octophage
+  parcourt ces dossiers via leur chemin habituel et **exclut `/System/Volumes/Data`**
+  pour ne pas tout compter deux fois.
+- **Exclusions par défaut** : `/dev`, `/Volumes` (sauf `--include-volumes`),
+  `/private/var/vm` et `/System/Volumes/VM` (swap, image de veille). Elles ne
+  s'appliquent qu'en dessous de la racine scannée : `octophage scan /Volumes/Disque`
+  fonctionne normalement.
+- **Accès complet au disque.** Sans lui, macOS refuse l'accès à de nombreux dossiers
+  (Mail, Messages, Safari, Photos…). Ces refus sont listés à la fin ; pour les éviter,
+  ajoutez votre terminal dans *Réglages Système › Confidentialité et sécurité › Accès
+  complet au disque*.
+- **Limites connues** : les clones APFS (`cp -c`, copies du Finder) partagent leurs
+  blocs mais sont comptés chacun en entier ; les instantanés Time Machine locaux et
+  l'espace « purgeable » ne sont pas visibles par un parcours de fichiers ; les dossiers
+  cachés propres au volume Data (`.Spotlight-V100`, `.DocumentRevisions-V100`…) sont
+  exclus avec lui.
+
+## Architecture
+
+```
+octophage/
+  scanner.py     moteur de scan (os.scandir, pile explicite, callback de progression, annulation)
+  store.py       stockage SQLite (scans, dossiers, extensions, gros fichiers, erreurs)
+  report.py      sélection des dossiers significatifs + agrégats, génération HTML
+  categories.py  normalisation des extensions et familles
+  cli.py         ligne de commande
+  templates/report.html   page autonome (ECharts via CDN ou embarqué)
+```
+
+**Numérotation en pré-ordre.** Chaque dossier reçoit un identifiant attribué à
+l'entrée pendant le parcours en profondeur, et `hi` = dernier identifiant de son
+sous-arbre. Tout le sous-arbre d'un dossier est donc l'intervalle `[id, hi]` :
+répartition par extension, gros fichiers d'un dossier… sont de simples requêtes par
+intervalle sur des tables indexées, sans récursion. Seules les extensions des fichiers
+*directement* dans chaque dossier sont stockées (`dir_ext`), ce qui garde la base
+compacte ; les cumuls se calculent à la demande.
+
+**Rapport.** Un disque compte des centaines de milliers de dossiers : le rapport
+retient les plus gros (file de priorité, 3000 par défaut) et résume le reste de chaque
+dossier par deux secteurs gris : « (fichiers) » (fichiers directs) et « (N petits
+dossiers) ». Les répartitions par extension de tous ces nœuds sont calculées en une
+seule passe sur `dir_ext`.
+
+### Tests
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## Feuille de route
+
+**V2 — application de bureau (macOS puis Windows).** Le cœur est déjà découpé pour
+cela :
+
+- `Scanner` s'exécute dans un thread, publie sa progression par callback et
+  s'annule via un `threading.Event` ;
+- `Store` permet d'interroger n'importe quel dossier à la demande (`children`,
+  `ext_breakdown`, `top_files` par intervalle) : l'IHM pourra charger l'arborescence
+  paresseusement au lieu d'un instantané plafonné ;
+- la page HTML/ECharts est réutilisable telle quelle dans une fenêtre native.
+
+Piste recommandée : **pywebview** (WebKit sur macOS, WebView2 sur Windows) avec un
+petit pont Python ↔ JavaScript, empaqueté en `.app` puis `.exe` avec PyInstaller ou
+Briefcase. Côté Windows, il restera à : remplacer `st_blocks` (absent) par
+`GetCompressedFileSizeW`, dédupliquer les liens physiques via l'index de fichier NTFS,
+et définir les exclusions système (`C:\$Recycle.Bin`, `pagefile.sys`, `hiberfil.sys`…).
+Les jonctions NTFS sont déjà ignorées comme des liens symboliques.
+
+**Plus tard.** Persister les répartitions (camemberts) calculées pour ne pas les
+recalculer, comparer deux scans d'une même racine (ce qui a grossi), recherche de
+doublons.
