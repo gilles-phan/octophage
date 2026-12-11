@@ -90,7 +90,7 @@ Ctrl+C abandonne immédiatement.
 |---|---|---|
 | `scan` | `--include-volumes` | parcourt aussi `/Volumes` (disques externes, réseau) |
 | `scan` | `--exclude CHEMIN` | exclut un chemin (répétable) |
-| `scan` | `--no-default-excludes` | désactive les exclusions système |
+| `scan` | `--no-default-excludes` | désactive les exclusions système et le filtrage des points de montage |
 | `scan` | `-x`, `--one-file-system` | reste sur le système de fichiers de départ (déconseillé sur `/` avec macOS) |
 | `scan` | `--keep-files N` | nombre de gros fichiers mémorisés (défaut 1000) |
 | `scan` | `--no-report` | scan seul, rapport plus tard avec `report` |
@@ -115,6 +115,17 @@ Base par défaut : `~/Library/Application Support/Octophage/octophage.db` (macOS
   `/private/var/vm` et `/System/Volumes/VM` (swap, image de veille). Elles ne
   s'appliquent qu'en dessous de la racine scannée : `octophage scan /Volumes/Disque`
   fonctionne normalement.
+- **Points de montage.** La table des montages est lue au démarrage (`mount`). Seuls
+  les volumes du même conteneur APFS que la racine sont parcourus, chacun une seule
+  fois : c'est ce que mesure « Macintosh HD » dans les Réglages. Sont donc sautés :
+  - les images disque montées, dont le fichier est déjà compté : runtimes des simulateurs
+    Xcode (`/Library/Developer/CoreSimulator/Volumes`), Cryptexes de macOS ;
+  - les instantanés et seconds montages d'un volume déjà parcouru
+    (`/System/Volumes/Update/mnt1`) ;
+  - les autres conteneurs (`/System/Volumes/xarts`, `iSCPreboot`, `Hardware` sur Apple
+    Silicon) et les systèmes de fichiers virtuels (`/dev`, autofs).
+
+  Chaque chemin sauté est listé en fin de scan et dans le rapport, avec la raison.
 - **Accès complet au disque.** Sans lui, macOS refuse l'accès à de nombreux dossiers
   (Mail, Messages, Safari, Photos…). Ces refus sont listés à la fin ; pour les éviter,
   ajoutez votre terminal dans *Réglages Système › Confidentialité et sécurité › Accès
@@ -131,6 +142,7 @@ Base par défaut : `~/Library/Application Support/Octophage/octophage.db` (macOS
 octophage/
   scanner.py     moteur de scan (os.scandir, pile explicite, callback de progression, annulation)
   estimate.py    estimation du volume à scanner (scan précédent ou espace du volume)
+  mounts.py      points de montage à sauter (images disque, instantanés, autres disques)
   store.py       stockage SQLite (scans, dossiers, extensions, gros fichiers, erreurs)
   report.py      sélection des dossiers significatifs + agrégats, génération HTML
   categories.py  normalisation des extensions et familles

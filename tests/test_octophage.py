@@ -23,6 +23,8 @@ from octophage import scanner as scanner_mod  # noqa: E402
 from octophage.categories import NO_EXT, family_of, normalize_ext  # noqa: E402
 from octophage.cli import format_size, main, render_bar, render_progress  # noqa: E402
 from octophage.estimate import estimate_from_history, estimate_from_volume  # noqa: E402
+from octophage.mounts import (REASON_IMAGE, REASON_SNAPSHOT, REASON_VIRTUAL, Mount,  # noqa: E402
+                              mount_excludes, parse_macos_mount, parse_proc_mounts)
 from octophage.report import ReportOptions, build_report_data, render_html  # noqa: E402
 from octophage.scanner import ScanOptions, ScanProgress, Scanner, default_excludes  # noqa: E402
 from octophage.store import Store  # noqa: E402
@@ -86,6 +88,76 @@ class ExcludesTest(unittest.TestCase):
         self.assertEqual(default_excludes("/Users/moi", platform_name="darwin"), [])
 
 
+MACOS_MOUNT = """\
+/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, journaled, noatime, nobrowse)
+/dev/disk3s2 on /System/Volumes/Preboot (apfs, local, journaled, nobrowse)
+/dev/disk3s4 on /System/Volumes/Update (apfs, local, journaled, nobrowse)
+/dev/disk1s2 on /System/Volumes/xarts (apfs, local, noexec, journaled, noatime, nobrowse)
+/dev/disk1s1 on /System/Volumes/iSCPreboot (apfs, local, journaled, nobrowse)
+/dev/disk1s3 on /System/Volumes/Hardware (apfs, local, journaled, nobrowse)
+/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)
+map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
+/dev/disk3s1 on /System/Volumes/Update/mnt1 (apfs, sealed, local, journaled, nobrowse)
+/dev/disk4s1 on /System/Volumes/Preboot/Cryptexes/OS (apfs, local, read-only, journaled, nobrowse)
+/dev/disk5s1 on /Library/Developer/CoreSimulator/Volumes/iOS_21C62 (apfs, local, nodev, nosuid, read-only, journaled, noowners, noatime, nobrowse)
+/dev/disk7s1 on /System/Volumes/Data/Library/Developer/CoreSimulator/Volumes/watchOS_21S364 (apfs, local, read-only, journaled, nobrowse)
+/dev/disk9s1 on /Volumes/Clé USB (perso) (msdos, local, nodev, nosuid, noowners, noatime)
+"""
+
+
+class MountsTest(unittest.TestCase):
+    def setUp(self):
+        self.mounts = parse_macos_mount(MACOS_MOUNT)
+
+    def test_parse_macos(self):
+        self.assertEqual(len(self.mounts), 15)
+        usb = self.mounts[-1]
+        self.assertEqual((usb.device, usb.path, usb.fstype), ("/dev/disk9s1", "/Volumes/Clé USB (perso)", "msdos"))
+
+    def test_macos_root(self):
+        base = set(default_excludes("/", platform_name="darwin"))
+        ex = mount_excludes("/", self.mounts, already_excluded=base, platform_name="darwin")
+        self.assertEqual(ex, {
+            "/home": REASON_VIRTUAL,                        # autofs (via /System/Volumes/Data/home)
+            "/System/Volumes/xarts": REASON_IMAGE,          # autre conteneur (disk1)
+            "/System/Volumes/iSCPreboot": REASON_IMAGE,
+            "/System/Volumes/Hardware": REASON_IMAGE,
+            "/System/Volumes/Update/mnt1": REASON_SNAPSHOT,  # volume système déjà parcouru
+            "/System/Volumes/Preboot/Cryptexes/OS": REASON_IMAGE,
+            "/Library/Developer/CoreSimulator/Volumes/iOS_21C62": REASON_IMAGE,
+            # Déclaré sous /System/Volumes/Data, atteint par le scan via le firmlink /Library
+            "/Library/Developer/CoreSimulator/Volumes/watchOS_21S364": REASON_IMAGE,
+        })
+        # Preboot et Update sont de vrais volumes du conteneur : parcourus.
+        self.assertNotIn("/System/Volumes/Preboot", ex)
+        self.assertNotIn("/System/Volumes/Update", ex)
+
+    def test_macos_include_volumes(self):
+        base = set(default_excludes("/", include_volumes=True, platform_name="darwin"))
+        ex = mount_excludes("/", self.mounts, include_volumes=True, already_excluded=base,
+                            platform_name="darwin")
+        self.assertNotIn("/Volumes/Clé USB (perso)", ex)
+
+    def test_macos_without_default_excludes(self):
+        ex = mount_excludes("/", self.mounts, platform_name="darwin")
+        self.assertEqual(ex["/System/Volumes/Data"], REASON_SNAPSHOT)  # déjà vu via les firmlinks
+        self.assertEqual(ex["/dev"], REASON_VIRTUAL)
+        self.assertEqual(ex["/Volumes/Clé USB (perso)"], REASON_IMAGE)
+
+    def test_linux(self):
+        mounts = parse_proc_mounts(
+            "/dev/sda1 / ext4 rw 0 0\n"
+            "proc /proc proc rw 0 0\n"
+            "/dev/loop3 /snap/core/123 squashfs ro 0 0\n"
+            "/dev/sda1 /srv/bind\\040dir ext4 rw 0 0\n"
+            "/dev/sdb1 /data ext4 rw 0 0\n")
+        ex = mount_excludes("/", mounts, platform_name="linux")
+        self.assertEqual(ex, {"/proc": REASON_VIRTUAL, "/snap/core/123": REASON_IMAGE,
+                              "/srv/bind dir": REASON_SNAPSHOT})
+
+
 class ScanTestBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -138,7 +210,7 @@ class ScannerTest(ScanTestBase):
         self.assertEqual(res.apparent, sum(p.stat().st_size for p in files))
         self.assertEqual(res.hardlinks_skipped, 1)
         self.assertEqual(res.errors, 0)
-        self.assertIn(str(self.root / "skipme"), res.excluded_hit)
+        self.assertIn([str(self.root / "skipme"), "exclusion demandée"], res.excluded_hit)
         # Le fichier creux : st_blocks*512 bien inférieur à sa taille apparente.
         self.assertLess(res.size, res.apparent)
 
@@ -182,6 +254,18 @@ class ScannerTest(ScanTestBase):
         sizes = [r["size"] for r in top]
         self.assertEqual(sizes, sorted(sizes, reverse=True))
         self.assertTrue(top[0]["path"].endswith(("a.MOV", "hardlink.mov")))
+
+    def test_mount_point_skipped(self):
+        store = Store(self.db)
+        self.addCleanup(store.close)
+        photos = str(self.root / "photos")
+        fake = [Mount("/dev/disk3s1", "/", "apfs"), Mount("/dev/disk5s1", photos, "apfs")]
+        with mock.patch.object(scanner_mod.sys, "platform", "darwin"):
+            sc = Scanner(store, ScanOptions(root=str(self.root)), mount_points=fake)
+        res = sc.run()
+        self.assertIn([photos, REASON_IMAGE], res.excluded_hit)
+        names = {r[0] for r in store.conn.execute("SELECT name FROM dirs WHERE scan_id=?", (res.scan_id,))}
+        self.assertNotIn("photos", names)
 
     def test_symlinks_not_followed(self):
         store, res = self.run_scan()

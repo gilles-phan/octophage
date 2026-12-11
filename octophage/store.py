@@ -308,13 +308,18 @@ class Store:
 
     def root_dir(self, scan_id: int) -> Optional[DirRow]:
         r = self.conn.execute(
-            f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND parent_id IS NULL", (scan_id,)
+            # La racine est toujours le premier dossier numéroté (pré-ordre).
+            f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND id=0", (scan_id,)
         ).fetchone()
         return DirRow(*r) if r else None
 
     def children(self, scan_id: int, dir_id: int) -> list[DirRow]:
         rows = self.conn.execute(
-            f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND parent_id=? ORDER BY size DESC",
+            # INDEXED BY : sans statistiques, SQLite préfère la clé primaire (filtre sur
+            # scan_id seul) et parcourt tout le scan à chaque appel — 17 ms au lieu de
+            # quelques microsecondes sur 500 000 dossiers.
+            f"SELECT {_DIR_COLUMNS} FROM dirs INDEXED BY idx_dirs_parent "
+            "WHERE scan_id=? AND parent_id=? ORDER BY size DESC",
             (scan_id, dir_id),
         ).fetchall()
         return [DirRow(*r) for r in rows]
@@ -326,7 +331,8 @@ class Store:
             if row is None:
                 return None
             r = self.conn.execute(
-                f"SELECT {_DIR_COLUMNS} FROM dirs WHERE scan_id=? AND parent_id=? AND name=?",
+                f"SELECT {_DIR_COLUMNS} FROM dirs INDEXED BY idx_dirs_parent "
+                "WHERE scan_id=? AND parent_id=? AND name=?",
                 (scan_id, row.id, name),
             ).fetchone()
             row = DirRow(*r) if r else None

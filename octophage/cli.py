@@ -213,8 +213,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
     previous = signal.signal(signal.SIGINT, on_sigint)
     if not args.quiet:
-        excl = ", ".join(sorted(scanner.excludes)) or "aucune"
-        print(f"Scan de {options.root}  (exclusions : {excl})", file=sys.stderr)
+        print(f"Scan de {options.root}", file=sys.stderr)
+        by_reason: dict[str, list[str]] = {}
+        for path, reason in sorted(scanner.excludes.items()):
+            by_reason.setdefault(reason, []).append(path)
+        for reason, paths in by_reason.items():
+            shown = ", ".join(paths[:6]) + (f", … (+{len(paths) - 6})" if len(paths) > 6 else "")
+            print(f"  Exclus ({reason}) : {shown}", file=sys.stderr)
         print(f"Base : {store.path}", file=sys.stderr)
         if estimate is None:
             print("Estimation : aucune (premier scan de ce dossier) — progression sans pourcentage.",
@@ -242,7 +247,9 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if result.hardlinks_skipped:
         print(f"  {format_int(result.hardlinks_skipped)} liens physiques déjà comptés ignorés")
     if result.excluded_hit:
-        print(f"  Exclus : {', '.join(result.excluded_hit)}")
+        print("  Non parcourus :")
+        for path, reason in result.excluded_hit:
+            print(f"    {path}  — {reason}")
     _print_errors(store, result.scan_id, result.errors, limit=args.show_errors)
 
     if not args.no_report:
