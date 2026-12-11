@@ -22,10 +22,13 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from .categories import normalize_ext
 from .store import Store
+
+if TYPE_CHECKING:  # évite l'import circulaire (estimate importe scanner)
+    from .estimate import Estimate
 
 # Attribut Windows des points de réanalyse (jonctions, liens symboliques NTFS…).
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
@@ -68,6 +71,37 @@ class ScanProgress:
     current: str
     elapsed: float
     done: bool = False
+    cancelled: bool = False
+    expected_size: Optional[int] = None    # estimation (voir estimate.py), si disponible
+    expected_files: Optional[int] = None
+
+    @property
+    def fraction(self) -> Optional[float]:
+        """Avancement entre 0 et 1, ou None sans estimation.
+
+        Moyenne des avancements en octets et en fichiers quand les deux sont
+        connus : les octets seuls avancent par à-coups (gros fichiers), les
+        fichiers seuls aussi (dossiers de milliers de petits fichiers).
+        """
+        if self.done and not self.cancelled:
+            return 1.0
+        parts = []
+        if self.expected_size:
+            parts.append(self.size / self.expected_size)
+        if self.expected_files:
+            parts.append(self.files / self.expected_files)
+        if not parts:
+            return None
+        # Plafond à 99 % : l'estimation peut être un peu sous-évaluée.
+        return min(0.99, sum(parts) / len(parts))
+
+    @property
+    def eta(self) -> Optional[float]:
+        """Temps restant estimé en secondes (None tant que ce n'est pas fiable)."""
+        f = self.fraction
+        if f is None or self.done or f < 0.03 or self.elapsed < 3:
+            return None
+        return self.elapsed * (1 - f) / f
 
 
 @dataclass
@@ -168,8 +202,10 @@ class Scanner:
     def __init__(self, store: Store, options: ScanOptions,
                  progress: Optional[ProgressCallback] = None,
                  cancel_event: Optional[threading.Event] = None,
-                 progress_interval: float = 0.15):
+                 progress_interval: float = 0.15,
+                 estimate: Optional["Estimate"] = None):
         self.store = store
+        self.estimate = estimate
         self.options = options
         self.progress_cb = progress
         self.cancel_event = cancel_event or threading.Event()
@@ -423,6 +459,9 @@ class Scanner:
         self.progress_cb(ScanProgress(
             files=self.n_files, dirs=self.n_dirs, size=self.total_size,
             errors=self.n_errors, current=current, elapsed=now - self._t0, done=done,
+            cancelled=self.cancel_event.is_set(),
+            expected_size=self.estimate.size if self.estimate else None,
+            expected_files=self.estimate.files if self.estimate else None,
         ))
 
 

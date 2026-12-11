@@ -69,8 +69,18 @@ octophage errors 3
 octophage prune --keep 2
 ```
 
-Pendant le scan, la progression s'affiche sur une ligne (fichiers, dossiers, volume,
-débit, dossier courant). **Ctrl+C** arrête proprement : les résultats partiels sont
+Pendant le scan, une barre de progression s'affiche avec le pourcentage, le volume lu
+sur le volume attendu et le temps restant estimé. L'estimation vient, par ordre de
+fiabilité :
+
+1. d'un **scan précédent** en base, de la même racine ou d'un dossier parent (taille et
+   nombre de fichiers du sous-arbre) : à partir du deuxième scan, la barre est précise ;
+2. de l'**espace utilisé du volume** quand on scanne `/` ou un disque entier : un peu
+   surévalué (instantanés Time Machine, espace purgeable, swap…), la barre se termine
+   donc avant 100 % puis saute à la fin ;
+3. sinon (premier scan d'un sous-dossier), pas de pourcentage : compteurs seuls.
+
+`--no-estimate` désactive l'estimation. **Ctrl+C** arrête proprement : les résultats partiels sont
 enregistrés (statut « interrupted ») et le rapport est quand même généré ; un second
 Ctrl+C abandonne immédiatement.
 
@@ -84,6 +94,7 @@ Ctrl+C abandonne immédiatement.
 | `scan` | `-x`, `--one-file-system` | reste sur le système de fichiers de départ (déconseillé sur `/` avec macOS) |
 | `scan` | `--keep-files N` | nombre de gros fichiers mémorisés (défaut 1000) |
 | `scan` | `--no-report` | scan seul, rapport plus tard avec `report` |
+| `scan` | `--no-estimate` | pas d'estimation, donc pas de pourcentage |
 | `scan`, `report` | `--by-family` | camembert par famille plutôt que par extension au départ |
 | `scan`, `report` | `--max-nodes`, `--min-percent` | finesse du sunburst (défaut : 3000 dossiers, ≥ 0,01 % du total) |
 | `scan`, `report` | `--echarts-js FICHIER` | embarque ECharts dans le HTML (rapport lisible hors ligne) |
@@ -119,6 +130,7 @@ Base par défaut : `~/Library/Application Support/Octophage/octophage.db` (macOS
 ```
 octophage/
   scanner.py     moteur de scan (os.scandir, pile explicite, callback de progression, annulation)
+  estimate.py    estimation du volume à scanner (scan précédent ou espace du volume)
   store.py       stockage SQLite (scans, dossiers, extensions, gros fichiers, erreurs)
   report.py      sélection des dossiers significatifs + agrégats, génération HTML
   categories.py  normalisation des extensions et familles

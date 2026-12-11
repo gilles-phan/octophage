@@ -21,9 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from octophage import scanner as scanner_mod  # noqa: E402
 from octophage.categories import NO_EXT, family_of, normalize_ext  # noqa: E402
-from octophage.cli import format_size, main  # noqa: E402
+from octophage.cli import format_size, main, render_bar, render_progress  # noqa: E402
+from octophage.estimate import estimate_from_history, estimate_from_volume  # noqa: E402
 from octophage.report import ReportOptions, build_report_data, render_html  # noqa: E402
-from octophage.scanner import ScanOptions, Scanner, default_excludes  # noqa: E402
+from octophage.scanner import ScanOptions, ScanProgress, Scanner, default_excludes  # noqa: E402
 from octophage.store import Store  # noqa: E402
 
 
@@ -265,6 +266,57 @@ class ReportTest(ScanTestBase):
         data = json.loads(m.group(1))
         self.assertEqual(data["scan"]["id"], res2.scan_id)
         self.assertIn("echarts", html_text)
+
+
+class EstimateTest(ScanTestBase):
+    def test_no_history(self):
+        store = Store(self.db)
+        self.addCleanup(store.close)
+        self.assertIsNone(estimate_from_history(store, str(self.root)))
+        # Un sous-dossier quelconque n'est pas la racine d'un volume.
+        self.assertIsNone(estimate_from_volume(str(self.root)))
+
+    def test_same_root(self):
+        store, res = self.run_scan()
+        est = estimate_from_history(store, str(self.root))
+        self.assertEqual((est.size, est.files, est.source), (res.size, res.files, "scan"))
+
+    def test_subfolder_of_previous_scan(self):
+        store, res = self.run_scan()
+        est = estimate_from_history(store, str(self.root / "photos"))
+        photos = [p for p in (self.root / "photos").rglob("*")
+                  if p.is_file() and p.name != "hardlink.mov"]
+        self.assertEqual(est.files, len(photos))
+        self.assertEqual(est.size, sum(_disk(p) for p in photos))
+        self.assertIn(str(self.root), est.label)
+        # Un chemin exclu lors du scan précédent n'y figure pas : pas d'estimation.
+        self.assertIsNone(estimate_from_history(store, str(self.root / "skipme")))
+
+    def test_volume_root(self):
+        est = estimate_from_volume(os.path.abspath(os.sep))
+        self.assertIsNotNone(est)
+        self.assertGreater(est.size, 0)
+        self.assertIsNone(est.files)
+
+    def test_progress_fraction_and_bar(self):
+        p = ScanProgress(files=50, dirs=1, size=300, errors=0, current="/x", elapsed=10,
+                         expected_size=1000, expected_files=100)
+        self.assertAlmostEqual(p.fraction, 0.4)        # moyenne octets (30 %) / fichiers (50 %)
+        self.assertAlmostEqual(p.eta, 15.0)
+        over = ScanProgress(files=500, dirs=1, size=5000, errors=0, current="", elapsed=1,
+                            expected_size=1000, expected_files=100)
+        self.assertEqual(over.fraction, 0.99)          # estimation dépassée : plafonnée
+        done = ScanProgress(files=1, dirs=1, size=1, errors=0, current="", elapsed=1, done=True,
+                            expected_size=1000)
+        self.assertEqual(done.fraction, 1.0)
+        unknown = ScanProgress(files=1, dirs=1, size=1, errors=0, current="", elapsed=1)
+        self.assertIsNone(unknown.fraction)
+        self.assertEqual(render_bar(0.5, width=4), "▕██  ▏")
+        self.assertEqual(render_bar(1.0, width=4), "▕████▏")
+        line = render_progress(p, 120)
+        self.assertIn("40 %", line)
+        self.assertIn("reste", line)
+        self.assertLessEqual(len(render_progress(p, 40)), 39)
 
 
 class CliTest(ScanTestBase):
