@@ -29,11 +29,11 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__
+from . import __version__, mcp_server
 from .estimate import estimate_scan
 from .report import ReportOptions, build_report_data, render_html
 from .scanner import ScanOptions, ScanProgress, Scanner, normalize_root
-from .store import Store
+from .store import Store, default_db_path
 
 WEB_DIR = Path(__file__).parent / "web"
 _STATIC_TYPES = {".html", ".css", ".js", ".png", ".svg", ".ico", ".json"}
@@ -318,6 +318,32 @@ class AppHandler(BaseHTTPRequestHandler):
             path = self._checked_path(body)
             reveal(path)
             return self._json({"ok": True})
+        if route == ("GET", "highlights"):
+            return self._json(self._highlights())
+        if route == ("POST", "highlights"):
+            return self._json(self._highlight(self._body()))
+        if route == ("DELETE", "highlights"):
+            with self.server.store() as st:
+                st.remove_highlight(_str(self._body().get("path")))
+            return self._json({"ok": True})
+        if route == ("GET", "notes"):
+            with self.server.store() as st:
+                return self._json([{
+                    "path": n["path"], "text": n["text"], "author": n["author"], "size": n["size"],
+                    "updatedAt": n["updated_at"],
+                } for n in st.list_notes()])
+        if route == ("DELETE", "notes"):
+            with self.server.store() as st:
+                st.delete_note(_str(self._body().get("path")))
+            return self._json({"ok": True})
+        if route == ("GET", "mcp"):
+            return self._json(self._mcp_info())
+        if route == ("POST", "mcp") and parts[1:] == ["install"]:
+            try:
+                path = mcp_server.install_in_claude(self._db_arg())
+            except (ValueError, OSError) as e:
+                raise ApiError(409, str(e))
+            return self._json({"ok": True, "path": str(path)})
         if route == ("POST", "trash"):
             body = self._body()
             path = self._checked_path(body, for_trash=True)
@@ -394,6 +420,46 @@ class AppHandler(BaseHTTPRequestHandler):
             self.server.job.start()
         return {"ok": True}
 
+    def _highlights(self) -> list[dict]:
+        """Dossiers mis en avant (le premier est le dossier courant), avec le scan
+        le plus récent qui les contient pour pouvoir les rouvrir."""
+        out = []
+        with self.server.store() as st:
+            notes = {n["path"] for n in st.list_notes()}
+            for i, h in enumerate(st.list_highlights()):
+                found = st.locate_dir(h["path"])
+                out.append({
+                    "path": h["path"], "createdAt": h["created_at"], "current": i == 0,
+                    "scanId": found[0].id if found else None, "dirId": found[1].id if found else None,
+                    "size": found[1].size if found else None, "hasNote": h["path"] in notes,
+                })
+        return out
+
+    def _highlight(self, body: dict) -> dict:
+        """Met en avant un dossier d'un scan (identifié par son chemin dans ce scan)."""
+        scan_id = _int(body.get("scanId"))
+        path = _str(body.get("path"))
+        with self.server.store() as st:
+            scan = st.get_scan(scan_id)
+            if scan is None:
+                raise ApiError(404, "Scan introuvable.")
+            row = st.find_path(scan_id, scan.root, path)
+            if row is None:
+                raise ApiError(404, "Dossier inconnu de ce scan.")
+            canonical = st.dir_path(scan_id, row.id)
+            st.add_highlight(canonical, scan_id)
+        return {"ok": True, "path": canonical}
+
+    def _db_arg(self) -> Optional[Path]:
+        return None if self.server.db_path == default_db_path() else self.server.db_path
+
+    def _mcp_info(self) -> dict:
+        return {
+            "snippet": mcp_server.config_snippet(self._db_arg()),
+            "configPath": str(mcp_server.claude_config_path()),
+            "installed": mcp_server.is_installed(),
+        }
+
     def _checked_path(self, body: dict, for_trash: bool = False) -> str:
         """Vérifie qu'un chemin d'action appartient bien à un scan enregistré.
 
@@ -424,6 +490,12 @@ def _int(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         raise ApiError(400, "Identifiant invalide.")
+
+
+def _str(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise ApiError(400, "Chemin invalide.")
+    return value
 
 
 def make_server(db_path: Path, port: int = 0) -> AppServer:

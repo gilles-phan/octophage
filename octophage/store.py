@@ -14,7 +14,14 @@ Tables :
 - ``dirs``     : un dossier par ligne, tailles cumulées (sous-arbre) et propres ;
 - ``dir_ext``  : répartition par extension des fichiers *directement* dans le dossier ;
 - ``files``    : les N plus gros fichiers du scan ;
-- ``errors``   : chemins illisibles (permissions…) et message d'erreur.
+- ``errors``   : chemins illisibles (permissions…) et message d'erreur ;
+- ``highlights`` : dossiers « mis en avant » depuis l'application (le plus récent
+  est le « dossier courant » que Claude lit par le serveur MCP) ;
+- ``notes``    : comptes rendus rédigés sur un dossier (par Claude, via MCP).
+
+Mises en avant et comptes rendus sont indexés par **chemin**, pas par scan : ils
+survivent à un nouveau scan ou à la suppression de l'ancien, et s'appliquent au
+scan le plus récent qui contient le dossier.
 """
 
 from __future__ import annotations
@@ -28,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
 
+# Une table ajoutée (CREATE TABLE IF NOT EXISTS) ne change pas la version : les
+# versions précédentes ignorent simplement les tables qu'elles ne connaissent pas.
 SCHEMA_VERSION = 1
 
 _SCHEMA = """
@@ -96,6 +105,22 @@ CREATE TABLE IF NOT EXISTS errors (
 );
 
 CREATE INDEX IF NOT EXISTS idx_errors_scan ON errors (scan_id);
+
+CREATE TABLE IF NOT EXISTS highlights (
+    path        TEXT    PRIMARY KEY,           -- chemin complet du dossier
+    scan_id     INTEGER,                       -- scan depuis lequel il a été mis en avant
+    created_at  REAL    NOT NULL               -- le plus récent = dossier courant
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+    path        TEXT    PRIMARY KEY,           -- chemin complet du dossier
+    text        TEXT    NOT NULL,              -- compte rendu (Markdown simple)
+    author      TEXT,                          -- « Claude (MCP) »…
+    scan_id     INTEGER,                       -- scan dont les chiffres ont servi
+    size        INTEGER,                       -- taille du dossier à ce moment-là
+    created_at  REAL    NOT NULL,
+    updated_at  REAL    NOT NULL
+);
 """
 
 
@@ -348,6 +373,16 @@ class Store:
                 chain.append(row)
         return list(reversed(chain))
 
+    def find_path(self, scan_id: int, root: str, path: str) -> Optional[DirRow]:
+        """Dossier de ce scan correspondant à un chemin complet (None s'il n'y est pas)."""
+        if path == root:
+            return self.root_dir(scan_id)
+        prefix = root if root.endswith(("/", "\\")) else root + os.sep
+        if not path.startswith(prefix):
+            return None
+        parts = [p for p in path[len(prefix):].replace("\\", "/").split("/") if p]
+        return self.find_dir(scan_id, parts) if parts else None
+
     def path_in_scan(self, scan_id: int, root: str, path: str) -> bool:
         """Le chemin est-il connu de ce scan (gros fichier mémorisé ou dossier parcouru) ?"""
         if path == root:
@@ -355,11 +390,22 @@ class Store:
         if self.conn.execute("SELECT 1 FROM files WHERE scan_id=? AND path=? LIMIT 1",
                              (scan_id, path)).fetchone():
             return True
-        prefix = root if root.endswith(("/", "\\")) else root + os.sep
-        if not path.startswith(prefix):
-            return False
-        parts = [p for p in path[len(prefix):].replace("\\", "/").split("/") if p]
-        return bool(parts) and self.find_dir(scan_id, parts) is not None
+        return self.find_path(scan_id, root, path) is not None
+
+    def locate_dir(self, path: str, prefer_scan: Optional[int] = None
+                   ) -> Optional[tuple[ScanInfo, DirRow]]:
+        """Scan le plus récent (terminé ou interrompu) contenant ce dossier.
+
+        ``prefer_scan`` : scan à essayer en premier (celui que l'on regarde).
+        """
+        scans = [s for s in self.list_scans() if s.status in ("complete", "interrupted")]
+        if prefer_scan is not None:
+            scans.sort(key=lambda s: s.id != prefer_scan)  # tri stable : le préféré d'abord
+        for scan in scans:
+            row = self.find_path(scan.id, scan.root, path)
+            if row is not None:
+                return scan, row
+        return None
 
     def dir_path(self, scan_id: int, dir_id: int) -> str:
         """Reconstruit le chemin complet d'un dossier en remontant ses parents."""
@@ -414,6 +460,59 @@ class Store:
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
         return [(r[0], r[1]) for r in self.conn.execute(sql, (scan_id,))]
+
+    # -- mises en avant et comptes rendus ---------------------------------------
+
+    def add_highlight(self, path: str, scan_id: Optional[int]) -> None:
+        """Met un dossier en avant ; le remettre en avant en refait le dossier courant."""
+        self.conn.execute(
+            "INSERT INTO highlights (path, scan_id, created_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(path) DO UPDATE SET scan_id=excluded.scan_id, created_at=excluded.created_at",
+            (path, scan_id, time.time()),
+        )
+        self.conn.commit()
+
+    def remove_highlight(self, path: str) -> bool:
+        cur = self.conn.execute("DELETE FROM highlights WHERE path=?", (path,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def list_highlights(self, limit: int = 100) -> list[dict]:
+        """Dossiers mis en avant, du plus récent (le dossier courant) au plus ancien."""
+        rows = self.conn.execute(
+            "SELECT path, scan_id, created_at FROM highlights ORDER BY created_at DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def current_highlight(self) -> Optional[dict]:
+        rows = self.list_highlights(limit=1)
+        return rows[0] if rows else None
+
+    def set_note(self, path: str, text: str, author: Optional[str] = None,
+                 scan_id: Optional[int] = None, size: Optional[int] = None) -> dict:
+        now = time.time()
+        self.conn.execute(
+            "INSERT INTO notes (path, text, author, scan_id, size, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(path) DO UPDATE SET text=excluded.text, author=excluded.author, "
+            "scan_id=excluded.scan_id, size=excluded.size, updated_at=excluded.updated_at",
+            (path, text, author, scan_id, size, now, now),
+        )
+        self.conn.commit()
+        return self.get_note(path) or {}
+
+    def get_note(self, path: str) -> Optional[dict]:
+        r = self.conn.execute("SELECT * FROM notes WHERE path=?", (path,)).fetchone()
+        return dict(r) if r else None
+
+    def list_notes(self) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM notes ORDER BY updated_at DESC")]
+
+    def delete_note(self, path: str) -> bool:
+        cur = self.conn.execute("DELETE FROM notes WHERE path=?", (path,))
+        self.conn.commit()
+        return cur.rowcount > 0
 
     # -- maintenance ----------------------------------------------------------
 

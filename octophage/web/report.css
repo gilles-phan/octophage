@@ -37,7 +37,8 @@
 .octo-report .loading.on { display: flex; }
 .octo-report .hint { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
 .octo-report .pie { height: 300px; }
-.octo-report .sel-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.octo-report .sel-head { display: flex; gap: 6px 10px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.octo-report .sel-head .sel-path { flex: 1 1 280px; min-width: 0; }
 .octo-report .sel-path { word-break: break-all; color: var(--ink-2); margin: 2px 0 10px; }
 .octo-report .sel-stats { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 8px; }
 .octo-report .sel-stats .v { font-weight: 600; }
@@ -60,3 +61,16 @@
   .octo-report .grid { grid-template-columns: 1fr; }
   .octo-report .sunburst { height: 520px; }
 }
+
+/* Compte rendu d'un dossier (application, via Claude/MCP) */
+.octo-report .note-box { margin: 10px 0 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--ring); background: var(--surface-alt); font-size: 13px; line-height: 1.45; }
+.octo-report .note-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-weight: 600; font-size: 12px; margin-bottom: 4px; }
+.octo-report .note-head .muted { font-weight: 400; }
+.octo-report .note-body { max-height: 320px; overflow-y: auto; }
+.octo-report .note-body p { margin: 0 0 8px; }
+.octo-report .note-body h4 { margin: 10px 0 4px; font-size: 13px; }
+.octo-report .note-body ul, .octo-report .note-body ol { margin: 0 0 8px; padding-left: 20px; }
+.octo-report .note-body > :last-child { margin-bottom: 0; }
+.octo-report .linkish { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.octo-report .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.octo-report [data-r="sel-actions"] { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; flex-shrink: 0; }
