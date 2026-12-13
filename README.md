@@ -72,6 +72,49 @@ Sans pywebview, `octophage app` ouvre l'interface dans le navigateur par défaut
 aléatoire par lancement ; la corbeille n'accepte que des chemins présents dans un
 scan enregistré, jamais la racine du scan, `/` ni le dossier personnel.
 
+### Faire expliquer un dossier par Claude
+
+OctoPhage contient un **serveur MCP** : Claude Desktop (ou Claude Code) peut lire la base
+des analyses et vous expliquer un dossier, sans coût par demande au-delà de votre
+abonnement Claude.
+
+1. **Connecter, une fois pour toutes** : dans la barre latérale, section « Mis en avant »,
+   cliquez sur **Claude…** puis **Ajouter à Claude Desktop**. OctoPhage déclare son
+   serveur dans `~/Library/Application Support/Claude/claude_desktop_config.json`
+   (l'ancienne version du fichier est gardée en `.bak`). Quittez puis relancez Claude
+   Desktop. En ligne de commande : `octophage mcp --install`, ou `octophage mcp --config`
+   pour afficher le bloc et l'ajouter à la main.
+2. **Mettre en avant** : sélectionnez un dossier dans les résultats, puis cliquez sur
+   **☆ Mettre en avant**. Il devient le « dossier courant » et rejoint la liste
+   « Mis en avant » de la barre latérale.
+3. **Demander à Claude** : dans Claude Desktop, « Explique-moi le dossier courant
+   d'OctoPhage » (ou le prompt *Expliquer le dossier courant d'OctoPhage* du menu +).
+   Claude rédige un compte rendu (ce que c'est, ce qu'il contient, si on peut le
+   supprimer et comment, le gain) et l'enregistre : il s'affiche dans OctoPhage sous le
+   dossier, quelques secondes plus tard.
+
+Outils proposés à Claude :
+
+| Outil | Rôle |
+|---|---|
+| `dossier_courant` | décrit le dernier dossier mis en avant |
+| `decrire_dossier` | décrit n'importe quel dossier analysé (pour descendre, remonter, comparer) |
+| `dossiers_mis_en_avant` | liste des dossiers mis en avant |
+| `lister_analyses` | analyses enregistrées |
+| `enregistrer_compte_rendu` | range le compte rendu d'un dossier dans OctoPhage |
+
+Claude reçoit le chemin, les tailles, les sous-dossiers (et leurs voisins), la
+répartition par type de fichier, les plus gros fichiers mémorisés et la liste des
+entrées du dossier lue sur le disque : noms, tailles et dates, **jamais le contenu des
+fichiers**. Mises en avant et comptes rendus sont indexés par chemin : ils restent
+valables après une nouvelle analyse, et sont lus dans l'analyse la plus récente qui
+contient le dossier.
+
+Claude Desktop lance le serveur avec l'interpréteur Python d'OctoPhage (le `.venv`, ou
+l'exécutable de `OctoPhage.app`) : refaites l'étape 1 si vous déplacez l'un ou l'autre.
+Pour lire en direct un disque externe ou un dossier protégé, macOS peut demander une
+autorisation pour Claude ; sans elle, Claude se contente des données de l'analyse.
+
 ### Construire OctoPhage.app
 
 ```bash
@@ -109,6 +152,12 @@ Régénérer le rapport du dernier scan **sans rescanner** (autres réglages d'a
 
 ```bash
 octophage report --by-family --depth 5 --open
+```
+
+Serveur MCP pour Claude (voir « Faire expliquer un dossier par Claude ») :
+
+```bash
+octophage mcp --install
 ```
 
 Lister les scans enregistrés, voir toutes les erreurs d'un scan, faire le ménage :
@@ -199,11 +248,14 @@ octophage/
   scanner.py     moteur de scan (os.scandir, pile explicite, callback de progression, annulation)
   estimate.py    estimation du volume à scanner (scan précédent ou espace du volume)
   mounts.py      points de montage à sauter (images disque, instantanés, autres disques)
-  store.py       stockage SQLite (scans, dossiers, extensions, gros fichiers, erreurs)
+  store.py       stockage SQLite (scans, dossiers, extensions, gros fichiers, erreurs,
+                 dossiers mis en avant, comptes rendus)
   report.py      sélection des dossiers significatifs + agrégats, génération HTML
   categories.py  normalisation des extensions et familles
   cli.py         ligne de commande
   server.py      serveur local de l'application (API JSON, scan en arrière-plan, Finder, corbeille)
+  mcp_server.py  serveur MCP sur stdio pour Claude (JSON-RPC, bibliothèque standard)
+  describe.py    description d'un dossier destinée à Claude (chiffres, arborescence, types)
   gui.py         lanceur : fenêtre pywebview ou navigateur
   templates/report.html   page autonome (ECharts via CDN ou embarqué)
   web/           interface : report.js (composant rapport partagé avec la page autonome),

@@ -146,6 +146,54 @@ class ServerTest(unittest.TestCase):
         self.assertIn("OctoReport.mount", html)
         self.assertNotIn("cdn.jsdelivr.net", html)  # ECharts embarqué
 
+    def test_highlights_and_notes(self):
+        scan_id = self.scan(self.tree)
+        a = str(self.tree / "a")
+        self.assertEqual(self.api("GET", "highlights"), [])
+        # Dossier inconnu du scan, fichier, scan inexistant : refusés.
+        self.api("POST", "highlights", {"scanId": scan_id, "path": str(self.tree / "zzz")}, expect=404)
+        self.api("POST", "highlights", {"scanId": scan_id, "path": str(self.tree / "a" / "big.bin")}, expect=404)
+        self.api("POST", "highlights", {"scanId": 999, "path": a}, expect=404)
+        self.api("POST", "highlights", {"scanId": scan_id}, expect=400)
+
+        self.api("POST", "highlights", {"scanId": scan_id, "path": a})
+        self.api("POST", "highlights", {"scanId": scan_id, "path": str(self.tree / "c")})
+        hl = self.api("GET", "highlights")
+        self.assertEqual([h["path"] for h in hl], [str(self.tree / "c"), a])  # le dernier = courant
+        self.assertEqual([h["current"] for h in hl], [True, False])
+        self.assertEqual(hl[1]["scanId"], scan_id)
+        self.assertGreater(hl[1]["size"], 300_000)
+        # Le remettre en avant en refait le dossier courant.
+        self.api("POST", "highlights", {"scanId": scan_id, "path": a})
+        self.assertEqual(self.api("GET", "highlights")[0]["path"], a)
+
+        with self.server.store() as st:
+            st.set_note(a, "Compte rendu", author="Claude (MCP)", scan_id=scan_id, size=1)
+        notes = self.api("GET", "notes")
+        self.assertEqual([(n["path"], n["text"]) for n in notes], [(a, "Compte rendu")])
+        self.assertTrue(self.api("GET", "highlights")[0]["hasNote"])
+        self.api("DELETE", "notes", {"path": a})
+        self.assertEqual(self.api("GET", "notes"), [])
+
+        self.api("DELETE", "highlights", {"path": a})
+        self.assertEqual([h["path"] for h in self.api("GET", "highlights")], [str(self.tree / "c")])
+        # Supprimer le scan ne supprime pas la mise en avant (indexée par chemin).
+        self.api("DELETE", f"scans/{scan_id}")
+        self.assertIsNone(self.api("GET", "highlights")[0]["scanId"])
+
+    def test_mcp_config_install(self):
+        cfg = Path(self.tmp.name) / "Claude" / "claude_desktop_config.json"
+        with mock.patch.object(server_mod.mcp_server, "claude_config_path", return_value=cfg):
+            info = self.api("GET", "mcp")
+            self.assertFalse(info["installed"])
+            self.assertIn('"octophage"', info["snippet"])
+            self.api("POST", "mcp/install")
+            self.assertTrue(self.api("GET", "mcp")["installed"])
+            # Un fichier illisible n'est jamais écrasé.
+            cfg.write_text("{ pas du json", encoding="utf-8")
+            self.api("POST", "mcp/install", expect=409)
+            self.assertEqual(cfg.read_text(encoding="utf-8"), "{ pas du json")
+
 
 if __name__ == "__main__":
     unittest.main()

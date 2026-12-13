@@ -5,6 +5,7 @@ Exemples :
     octophage scan ~/Movies --open      # scanne un dossier et ouvre le rapport
     octophage report                    # régénère le rapport du dernier scan, sans rescanner
     octophage list                      # liste les scans enregistrés
+    octophage mcp --config              # bloc à ajouter à la configuration de Claude Desktop
 """
 
 from __future__ import annotations
@@ -357,6 +358,22 @@ def cmd_prune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """Serveur MCP sur stdio (lancé par Claude Desktop), ou aide à sa configuration."""
+    from . import mcp_server  # import tardif : la CLI n'en a pas besoin
+    db = Path(args.db).expanduser() if args.db else None
+    if args.install:
+        path = mcp_server.install_in_claude(db)
+        print(f"OctoPhage ajouté à {path} (ancienne version : {path.name}.bak).\n"
+              "Quittez puis relancez Claude Desktop pour en tenir compte.")
+        return 0
+    if args.config:
+        print(f"À fusionner dans {mcp_server.claude_config_path()} :\n", file=sys.stderr)
+        print(mcp_server.config_snippet(db))
+        return 0
+    return mcp_server.run(db)
+
+
 # -- Analyse des arguments -------------------------------------------------------------
 
 def _add_report_args(p: argparse.ArgumentParser) -> None:
@@ -433,6 +450,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     # « app » : les options sont celles de gui.main (octophage app --help).
     sub.add_parser("app", add_help=False, help="ouvrir l'application (fenêtre native ou navigateur)")
+
+    p = sub.add_parser("mcp", parents=[common],
+                       help="serveur MCP pour Claude (expliquer le dossier mis en avant dans l'app)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--config", action="store_true",
+                   help="afficher le bloc à ajouter à la configuration de Claude Desktop")
+    g.add_argument("--install", action="store_true",
+                   help="l'ajouter directement à la configuration de Claude Desktop")
+    p.set_defaults(func=cmd_mcp)
 
     p = sub.add_parser("prune", parents=[common], help="ne garder que les derniers scans de chaque racine")
     p.add_argument("--keep", type=int, default=1, help="scans conservés par racine (défaut : 1)")

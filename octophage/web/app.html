@@ -22,6 +22,9 @@
       </div>
     </div>
     <button type="button" class="btn primary wide" id="new-scan">Nouvelle analyse</button>
+    <div class="side-title side-row"><span>Mis en avant</span>
+      <button type="button" class="linkish" id="mcp-setup" title="Connecter OctoPhage à Claude Desktop (serveur MCP)">Claude…</button></div>
+    <nav class="highlights" id="highlights" aria-label="Dossiers mis en avant"></nav>
     <div class="side-title">Historique</div>
     <nav class="history" id="history" aria-label="Analyses enregistrées"></nav>
     <div class="side-foot" id="side-foot"></div>
@@ -87,6 +90,7 @@
     <h2 id="modal-title"></h2>
     <p id="modal-text"></p>
     <input type="text" id="modal-input" spellcheck="false" hidden>
+    <pre class="modal-code" id="modal-code" hidden></pre>
     <div class="modal-actions">
       <button type="button" class="btn" id="modal-cancel">Annuler</button>
       <button type="button" class="btn primary" id="modal-ok">OK</button>
