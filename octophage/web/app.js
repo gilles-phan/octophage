@@ -18,6 +18,10 @@
     report: null,        // instance OctoReport
     target: null,        // dossier choisi sur l'accueil
     poll: null,
+    highlights: [],      // dossiers mis en avant (le premier est le dossier courant)
+    notes: new Map(),    // chemin -> compte rendu (Claude, via MCP)
+    marksKey: "",        // pour ne réafficher que si quelque chose a changé
+    mcpInstalled: false,
   };
 
   // -- Appels au serveur -------------------------------------------------------------
@@ -45,12 +49,15 @@
   }
 
   // Boîte de dialogue : renvoie true/false (ou le texte saisi, null si annulé).
-  function dialog({ title, text, ok = "OK", danger = false, input = null }) {
+  function dialog({ title, text, ok = "OK", cancelLabel = "Annuler", danger = false, input = null, code = null }) {
     return new Promise(resolve => {
       const m = $("modal"), okBtn = $("modal-ok"), cancel = $("modal-cancel"), inp = $("modal-input");
       $("modal-title").textContent = title;
       $("modal-text").textContent = text || "";
+      $("modal-code").hidden = code === null;
+      $("modal-code").textContent = code || "";
       okBtn.textContent = ok;
+      cancel.textContent = cancelLabel;
       okBtn.classList.toggle("danger", danger);
       inp.hidden = input === null;
       if (input !== null) inp.value = input;
@@ -151,6 +158,120 @@
     if (app.view === "scan") return;
     showHome();
   });
+
+  // -- Dossiers mis en avant et comptes rendus (Claude, via le serveur MCP) ------------------
+  async function loadMarks() {
+    let h, n;
+    try { [h, n] = await Promise.all([api("GET", "highlights"), api("GET", "notes")]); }
+    catch (e) { return; }
+    const key = JSON.stringify([h, n]);
+    if (key === app.marksKey) return;
+    app.marksKey = key;
+    app.highlights = h;
+    app.notes = new Map(n.map(x => [x.path, x]));
+    renderHighlights();
+    if (app.report) app.report.refresh();
+  }
+
+  function renderHighlights() {
+    const el = $("highlights");
+    if (!app.highlights.length) {
+      el.innerHTML = '<div class="side-empty">Sélectionnez un dossier puis « ☆ Mettre en avant » : ' +
+        'Claude pourra vous l\'expliquer.</div>';
+      return;
+    }
+    el.innerHTML = app.highlights.map((h, i) => {
+      const meta = (h.current ? '<span class="hl-current">dossier courant</span>' : esc(shortDate(h.createdAt))) +
+        (h.hasNote ? " · compte rendu" : "") + (h.scanId == null ? " · hors analyses" : "");
+      return `<button type="button" class="hist-item" data-hl="${i}" title="${esc(h.path)}">` +
+        `<span class="hist-name">${h.current ? "★" : "☆"} ${esc(baseName(h.path))}</span>` +
+        `<span class="hist-size">${h.size != null ? esc(size(h.size)) : ""}</span>` +
+        `<span class="hist-meta"><span>${meta}</span>` +
+        `<span class="hist-del" role="button" tabindex="0" data-hl-del="${i}" title="Retirer la mise en avant" aria-label="Retirer">✕</span></span>` +
+        `</button>`;
+    }).join("");
+  }
+
+  $("highlights").addEventListener("click", async e => {
+    const del = e.target.closest("[data-hl-del]");
+    if (del) {
+      e.stopPropagation();
+      const h = app.highlights[+del.dataset.hlDel];
+      if (!h) return;
+      try { await api("DELETE", "highlights", { path: h.path }); } catch (err) { toast(err.message); }
+      await loadMarks();
+      return;
+    }
+    const item = e.target.closest("[data-hl]");
+    const h = item && app.highlights[+item.dataset.hl];
+    if (!h) return;
+    if (h.scanId == null) { toast("Ce dossier ne figure plus dans aucune analyse : relancez une analyse qui le contient."); return; }
+    openResults(h.scanId, h.dirId);
+  });
+
+  // Fonctions passées au rapport pour le panneau du dossier sélectionné.
+  function reportExtras(scanId) {
+    const extras = {
+      highlightState: path => {
+        const h = app.highlights.find(x => x.path === path);
+        return h ? (h.current ? "current" : "listed") : null;
+      },
+      toggleHighlight: async n => {
+        try {
+          if (extras.highlightState(n.path) === "current") {
+            await api("DELETE", "highlights", { path: n.path });
+            toast("Mise en avant retirée.");
+          } else {
+            await api("POST", "highlights", { scanId, path: n.path });
+            toast(app.mcpInstalled
+              ? `« ${n.n} » est le dossier courant. Dans Claude Desktop : « Explique-moi le dossier courant d'OctoPhage ».`
+              : `« ${n.n} » est le dossier courant. Connectez d'abord OctoPhage à Claude : bouton « Claude… » dans la barre latérale.`, 7000);
+          }
+        } catch (err) { toast(err.message); }
+        await loadMarks();
+      },
+      note: path => app.notes.get(path) || null,
+      deleteNote: async path => {
+        const ok = await dialog({
+          title: "Effacer ce compte rendu ?",
+          text: "Le compte rendu sera retiré d'OctoPhage. Vous pourrez en redemander un à Claude.",
+          ok: "Effacer", danger: true,
+        });
+        if (!ok) return false;
+        try { await api("DELETE", "notes", { path }); } catch (err) { toast(err.message); return false; }
+        await loadMarks();
+        return true;
+      },
+    };
+    return extras;
+  }
+
+  $("mcp-setup").addEventListener("click", async () => {
+    let info;
+    try { info = await api("GET", "mcp"); } catch (err) { toast(err.message); return; }
+    app.mcpInstalled = info.installed;
+    const ok = await dialog({
+      title: "Connecter OctoPhage à Claude Desktop",
+      text: (info.installed
+        ? `OctoPhage est déjà déclaré dans ${info.configPath}. Vous pouvez mettre à jour la déclaration (après avoir déplacé l'app ou l'environnement Python, par exemple).`
+        : `Claude Desktop lance lui-même le serveur MCP d'OctoPhage, déclaré dans ${info.configPath}. OctoPhage peut ajouter ce bloc pour vous (le fichier actuel est sauvegardé en .bak), ou vous pouvez le copier à la main.`) +
+        " Quittez puis relancez Claude Desktop ensuite.",
+      code: info.snippet,
+      ok: info.installed ? "Mettre à jour" : "Ajouter à Claude Desktop",
+      cancelLabel: "Fermer",
+    });
+    if (!ok) return;
+    try {
+      const r = await api("POST", "mcp/install");
+      app.mcpInstalled = true;
+      toast(`Ajouté à ${r.path}. Quittez puis relancez Claude Desktop.`, 8000);
+    } catch (err) { toast(err.message, 8000); }
+  });
+
+  // Revenir dans l'app (après avoir parlé à Claude) recharge les comptes rendus.
+  window.addEventListener("focus", loadMarks);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadMarks(); });
+  setInterval(() => { if (!document.hidden && app.view === "results") loadMarks(); }, 5000);
 
   // -- Accueil -------------------------------------------------------------------------------
   function targetsList() {
@@ -366,6 +487,7 @@
           } catch (err) { toast(err.message); return false; }
         } : null,
       },
+      extras: reportExtras(scanId),
     });
     $("view-results").parentElement.scrollTop = 0;
   }
@@ -395,6 +517,8 @@
     try {
       app.info = await api("GET", "info");
       await loadScans();
+      await loadMarks();
+      api("GET", "mcp").then(m => { app.mcpInstalled = m.installed; }).catch(() => {});
     } catch (err) {
       document.body.innerHTML = `<p style="padding:40px">Impossible de joindre le moteur d'OctoPhage : ${esc(err.message)}</p>`;
       return;

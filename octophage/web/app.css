@@ -33,6 +33,10 @@ body { overflow: hidden; }
 .hist-item:hover .hist-del { visibility: visible; }
 .hist-del:hover { color: var(--danger); }
 .badge { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--warn-bg); color: var(--warn-ink); }
+.side-row { display: flex; justify-content: space-between; align-items: baseline; }
+.linkish { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.highlights { max-height: 32vh; overflow-y: auto; margin: 0 -4px; padding: 0 4px; flex-shrink: 0; }
+.hl-current { color: var(--accent); font-weight: 600; }
 .side-empty { font-size: 12.5px; color: var(--ink-2); padding: 6px 8px; }
 .side-foot { font-size: 11px; color: var(--ink-2); padding: 8px 6px 0; border-top: 1px solid var(--hairline); margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -93,6 +97,10 @@ body { overflow: hidden; }
 .modal-box { background: var(--surface); border-radius: 14px; padding: 20px 22px; width: min(520px, 92vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
 .modal-box h2 { margin: 0 0 8px; font-size: 16px; }
 .modal-box p { margin: 0 0 14px; color: var(--ink-2); word-break: break-word; }
+.modal-code {
+  margin: 0 0 6px; padding: 10px 12px; border-radius: 8px; background: var(--surface-alt); border: 1px solid var(--ring);
+  font-family: var(--mono); font-size: 12px; max-height: 260px; overflow: auto; white-space: pre; user-select: text;
+}
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .btn.primary.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 .toast {

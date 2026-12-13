@@ -12,7 +12,14 @@
          reveal: path => Promise<void>,
          trash: (path, label) => Promise<boolean>,
        },
+       extras: {                            // optionnel : mise en avant et comptes rendus (app)
+         highlightState: path => "current" | "listed" | null,
+         toggleHighlight: node => Promise<void>,   // node : { path, n (nom), s (taille) }
+         note: path => { text, author, size, updatedAt } | null,
+         deleteNote: path => Promise<boolean>,
+       },
      });
+     view.refresh();                        // réaffiche le panneau (mise en avant, comptes rendus)
      view.destroy();
 */
 (function (global) {
@@ -66,6 +73,33 @@
     const L = 0.2126 * lin((p >> 16) & 255) + 0.7152 * lin((p >> 8) & 255) + 0.0722 * lin(p & 255);
     return L > 0.36 ? "#191919" : "#ffffff";
   }
+  // Markdown minimal et sûr (texte échappé d'abord) : titres, listes, **gras**, `code`.
+  function miniMarkdown(text) {
+    const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+    const out = [];
+    let para = [], list = null;
+    const flushPara = () => { if (para.length) out.push(`<p>${para.join("<br>")}</p>`); para = []; };
+    const flushList = () => { if (list) out.push(`<${list.tag}>${list.items.map(i => `<li>${i}</li>`).join("")}</${list.tag}>`); list = null; };
+    for (const raw of String(text).split(/\r?\n/)) {
+      const line = raw.trim();
+      let m;
+      if (!line) { flushPara(); flushList(); continue; }
+      if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flushPara(); flushList(); out.push(`<h4>${inline(m[1])}</h4>`); continue; }
+      if ((m = line.match(/^(?:[-*•]|(\d+)[.)])\s+(.*)$/))) {
+        flushPara();
+        const tag = m[1] ? "ol" : "ul";
+        if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+        list.items.push(inline(m[2]));
+        continue;
+      }
+      flushList();
+      para.push(inline(line));
+    }
+    flushPara(); flushList();
+    return out.join("");
+  }
+
   function splitPath(p) {
     const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
     return i < 0 ? ["", p] : [p.slice(0, i) || "/", p.slice(i + 1)];
@@ -117,6 +151,7 @@
           <div data-r="sel-actions"></div>
         </div>
         <div class="sel-stats" data-r="sel-stats"></div>
+        <div class="note-box" data-r="sel-note" hidden></div>
         <div class="pie" data-r="pie" role="img" aria-label="Répartition par type de fichier"></div>
         <div class="scroll"><table data-r="ext-table"></table></div>
       </section>
@@ -362,12 +397,20 @@
       // Actions sur le dossier sélectionné (application).
       const acts = $("sel-actions");
       acts.innerHTML = "";
+      const ex = opts.extras;
+      const hl = ex && n.k === "d" ? ex.highlightState(n.path) : null;
+      if (ex && n.k === "d" && !isGone(n.path)) {
+        acts.innerHTML += hl === "current"
+          ? `<button type="button" class="btn small" data-act="highlight" aria-pressed="true" title="Dossier que Claude explique quand on lui parle du « dossier courant ». Cliquer pour retirer la mise en avant.">★ Dossier courant</button> `
+          : `<button type="button" class="btn small" data-act="highlight" title="En faire le « dossier courant », que Claude peut expliquer (serveur MCP d'OctoPhage).">☆ Mettre en avant</button> `;
+      }
       if (opts.actions && n.k === "d") {
         const isScanRoot = n.path === S.root;
-        acts.innerHTML =
+        acts.innerHTML +=
           `<button type="button" class="btn small" data-act="reveal">${esc(opts.actions.revealLabel || "Afficher")}</button> ` +
           (isScanRoot || isGone(n.path) || !opts.actions.trash ? "" : `<button type="button" class="btn small danger" data-act="trash">Corbeille…</button>`);
       }
+      renderNote(n, hl);
 
       const rows = breakdown(n);
       const total = rows.reduce((a, r) => a + r.size, 0);
@@ -412,14 +455,47 @@
       if (!rows.length) h += `<tr><td colspan="5" class="muted">Aucun fichier.</td></tr>`;
       $("ext-table").innerHTML = h + "</tbody>";
     }
+    // Compte rendu (Claude, via MCP) du dossier sélectionné, ou rappel de la marche à suivre.
+    function renderNote(n, hl) {
+      const box = $("sel-note");
+      const ex = opts.extras;
+      const note = ex && n.k === "d" ? ex.note(n.path) : null;
+      if (note) {
+        const when = fmtDate(note.updatedAt);
+        const drift = note.size && Math.abs(note.size - n.s) > 0.05 * Math.max(n.s, 1)
+          ? ` · rédigé quand le dossier faisait ${size(note.size)}` : "";
+        box.innerHTML = `<div class="note-head"><span>Compte rendu${note.author ? " · " + esc(note.author) : ""}</span>` +
+          `<span class="muted">${esc(when)}${esc(drift)} · <button type="button" class="linkish" data-act="note-del">Effacer</button></span></div>` +
+          `<div class="note-body">${miniMarkdown(note.text)}</div>`;
+        box.hidden = false;
+      } else if (hl === "current") {
+        box.innerHTML = `<div class="note-body muted">C'est le dossier courant. Dans Claude Desktop, demandez ` +
+          `« <b>Explique-moi le dossier courant d'OctoPhage</b> » : son compte rendu s'affichera ici.</div>`;
+        box.hidden = false;
+      } else {
+        box.hidden = true;
+        box.innerHTML = "";
+      }
+    }
+
     root.querySelectorAll("[data-group]").forEach(b => b.addEventListener("click", () => {
       state.group = b.dataset.group;
       renderPanel();
     }));
+    $("sel-note").addEventListener("click", async e => {
+      const b = e.target.closest("button[data-act=note-del]");
+      if (b && opts.extras && await opts.extras.deleteNote(state.selected.path)) renderPanel();
+    });
     $("sel-actions").addEventListener("click", async e => {
       const b = e.target.closest("button[data-act]");
-      if (!b || !opts.actions) return;
+      if (!b) return;
       const n = state.selected;
+      if (b.dataset.act === "highlight" && opts.extras) {
+        b.disabled = true;
+        try { await opts.extras.toggleHighlight(n); } finally { renderPanel(); }
+        return;
+      }
+      if (!opts.actions) return;
       if (b.dataset.act === "reveal") opts.actions.reveal(n.path);
       if (b.dataset.act === "trash" && await opts.actions.trash(n.path, `le dossier « ${n.n} » (${size(n.s)})`)) {
         gone.add(n.path);
@@ -541,6 +617,7 @@
     renderAll();
 
     return {
+      refresh() { renderPanel(); },
       destroy() {
         if (ro) ro.disconnect(); else window.removeEventListener("resize", onResize);
         mq.removeEventListener("change", renderAll);
@@ -551,5 +628,5 @@
     };
   }
 
-  global.OctoReport = { mount, fmtSize, fmtPct, fmtDate, fmtDuration };
+  global.OctoReport = { mount, fmtSize, fmtPct, fmtDate, fmtDuration, miniMarkdown };
 })(window);
