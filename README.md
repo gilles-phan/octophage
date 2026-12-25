@@ -115,17 +115,32 @@ l'exécutable de `OctoPhage.app`) : refaites l'étape 1 si vous déplacez l'un o
 Pour lire en direct un disque externe ou un dossier protégé, macOS peut demander une
 autorisation pour Claude ; sans elle, Claude se contente des données de l'analyse.
 
-### Construire OctoPhage.app
+### Installer OctoPhage.app (macOS)
+
+L'app se construit sur votre Mac à partir du code (Python 3.9+), puis s'installe dans
+Applications. Depuis le dépôt :
 
 ```bash
-./packaging/macos/build_app.sh
+./packaging/macos/build_app.sh --install
 ```
 
-Le script crée un environnement virtuel dans `build/`, y installe pywebview et
-PyInstaller, et produit `dist/OctoPhage.app` (icône incluse, non signée : au premier
-lancement, clic droit › Ouvrir). Glissez-la dans Applications puis accordez-lui
-l'**Accès complet au disque** (Réglages Système › Confidentialité et sécurité) pour
-analyser tout le disque.
+Elle s'ouvre ensuite comme n'importe quelle app (Launchpad, Spotlight), sans Terminal ni
+`.venv`, et retrouve les analyses déjà faites. Pour analyser tout le disque, accordez-lui
+l'**Accès complet au disque** (Réglages Système › Confidentialité et sécurité). Si Claude
+Desktop était déjà connecté, refaites « Claude… › Mettre à jour » depuis l'app installée.
+
+- **Mettre à jour** : `git pull`, quittez OctoPhage, puis relancez la même commande.
+  L'app n'étant pas signée par un certificat, macOS oublie l'Accès complet au disque à
+  chaque nouvelle version : il faut le redonner. Pour l'éviter, signez avec un certificat
+  de signature de code du trousseau : `CODESIGN_IDENTITY="nom du certificat"` devant la
+  commande.
+- **Construire sans installer** : la même commande sans `--install` laisse l'app dans
+  `dist/OctoPhage.app`.
+- **Désinstaller** : mettez l'app à la corbeille ; les analyses sont dans
+  `~/Library/Application Support/Octophage`.
+
+L'app est faite pour le Mac qui l'a construite (même type de processeur). Téléchargée sur
+un autre Mac, elle serait bloquée par Gatekeeper, faute de notarisation.
 
 Les icônes (`packaging/macos/OctoPhage.icns`, `packaging/windows/OctoPhage.ico`,
 `octophage/web/img/`) sont générées à partir de la planche de marque
